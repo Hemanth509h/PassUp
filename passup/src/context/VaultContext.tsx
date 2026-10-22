@@ -11,6 +11,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 
 import { vaultApi } from '../apis/apis';
+import {
+  clearBiometricMasterKey,
+  getBiometricSupport,
+  readBiometricMasterKey,
+  saveBiometricMasterKey,
+  type BiometricSupport,
+} from '../utils/biometrics';
 import type {
   AutoLockTime,
   CreateVaultItemInput,
@@ -20,6 +27,8 @@ import type {
 } from '../app/types';
 
 const PREFS_STORAGE_KEY = 'passup_vault_preferences';
+/** Only a flag — the key itself lives in SecureStore */
+const BIOMETRIC_SAVED_KEY = 'passup_biometric_key_saved';
 
 const DEFAULT_PREFERENCES: VaultPreferences = {
   autoLockMinutes: '5',
@@ -38,7 +47,13 @@ type VaultContextValue = {
   preferences: VaultPreferences;
   securityIssues: SecurityIssue[];
   error: string | null;
+  biometricSupport: BiometricSupport;
+  /** Biometrics enabled in prefs and a Master Key is stored for it */
+  canUseBiometricUnlock: boolean;
   unlock: (key: string) => Promise<void>;
+  unlockWithBiometrics: () => Promise<void>;
+  setBiometricsEnabled: (enabled: boolean) => Promise<void>;
+  forgetBiometricKey: () => Promise<void>;
   lock: () => void;
   extendAutoLock: () => void;
   refreshEntries: () => Promise<void>;
@@ -135,6 +150,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const [preferences, setPreferences] =
     useState<VaultPreferences>(DEFAULT_PREFERENCES);
   const [error, setError] = useState<string | null>(null);
+  const [biometricSupport, setBiometricSupport] = useState<BiometricSupport>({
+    available: false,
+    label: 'Biometrics',
+  });
+  const [biometricKeySaved, setBiometricKeySaved] = useState(false);
   const clipboardTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -147,6 +167,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
           // ignore
         }
       })
+      .catch(() => {});
+
+    getBiometricSupport().then(setBiometricSupport);
+    AsyncStorage.getItem(BIOMETRIC_SAVED_KEY)
+      .then((stored) => setBiometricKeySaved(stored === '1'))
       .catch(() => {});
 
     vaultApi
@@ -201,6 +226,34 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     }
   }, [masterKey]);
 
+  const markBiometricKeySaved = useCallback(async (saved: boolean) => {
+    setBiometricKeySaved(saved);
+    if (saved) {
+      await AsyncStorage.setItem(BIOMETRIC_SAVED_KEY, '1');
+    } else {
+      await AsyncStorage.removeItem(BIOMETRIC_SAVED_KEY);
+    }
+  }, []);
+
+  const forgetBiometricKey = useCallback(async () => {
+    await clearBiometricMasterKey();
+    await markBiometricKeySaved(false);
+  }, [markBiometricKeySaved]);
+
+  /** Stores the key for biometric unlock; a cancelled prompt just skips it. */
+  const storeBiometricKey = useCallback(
+    async (key: string) => {
+      try {
+        await saveBiometricMasterKey(key);
+        await markBiometricKeySaved(true);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [markBiometricKeySaved],
+  );
+
   const unlock = useCallback(
     async (key: string) => {
       const trimmed = key.trim();
@@ -228,9 +281,53 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       } finally {
         setIsLoading(false);
       }
+
+      // First typed unlock after enabling (or after the OS invalidated the
+      // stored key) saves it for next time.
+      if (
+        preferences.biometricsEnabled &&
+        biometricSupport.available &&
+        !biometricKeySaved
+      ) {
+        void storeBiometricKey(trimmed);
+      }
     },
-    [preferences.autoLockMinutes],
+    [
+      preferences.autoLockMinutes,
+      preferences.biometricsEnabled,
+      biometricSupport.available,
+      biometricKeySaved,
+      storeBiometricKey,
+    ],
   );
+
+  const unlockWithBiometrics = useCallback(async () => {
+    let key: string | null;
+    try {
+      key = await readBiometricMasterKey();
+    } catch {
+      throw new Error(`${biometricSupport.label} was cancelled or failed.`);
+    }
+    if (!key) {
+      // Nothing stored, or the OS invalidated it after a biometric change
+      await markBiometricKeySaved(false);
+      throw new Error(
+        `${biometricSupport.label} needs to be set up again. Enter your Master Key once.`,
+      );
+    }
+    try {
+      await unlock(key);
+    } catch (err: any) {
+      if (/incorrect master key/i.test(err?.message || '')) {
+        // Master Key was changed elsewhere (e.g. recovery reset)
+        await forgetBiometricKey();
+        throw new Error(
+          'Your saved Master Key is out of date. Enter your current Master Key.',
+        );
+      }
+      throw err;
+    }
+  }, [biometricSupport.label, unlock, markBiometricKeySaved, forgetBiometricKey]);
 
   useEffect(() => {
     if (!isUnlocked || autoLockSecondsLeft === null) return;
@@ -304,6 +401,10 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const changeMasterKey = useCallback(
     async (currentKey: string, newKey: string) => {
       await vaultApi.updateMasterKey(currentKey, newKey);
+      if (biometricKeySaved) {
+        const updated = await storeBiometricKey(newKey);
+        if (!updated) await forgetBiometricKey();
+      }
       if (isUnlocked) {
         setMasterKey(newKey);
         const entries = await vaultApi.listEntries(newKey);
@@ -311,7 +412,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       }
       return true;
     },
-    [isUnlocked],
+    [isUnlocked, biometricKeySaved, storeBiometricKey, forgetBiometricKey],
   );
 
   const updatePreferences = useCallback(async (prefs: VaultPreferences) => {
@@ -321,6 +422,42 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       setAutoLockSecondsLeft(autoLockToSeconds(prefs.autoLockMinutes));
     }
   }, [isUnlocked]);
+
+  const setBiometricsEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (!enabled) {
+        await forgetBiometricKey();
+        await updatePreferences({ ...preferences, biometricsEnabled: false });
+        return;
+      }
+      if (!biometricSupport.available) {
+        throw new Error(
+          'Biometric unlock is not available. Set up a fingerprint or Face ID in your device settings first.',
+        );
+      }
+      if (masterKey) {
+        const saved = await storeBiometricKey(masterKey);
+        if (!saved) {
+          throw new Error(`${biometricSupport.label} setup was cancelled.`);
+        }
+      }
+      // While locked, the key is saved on the next typed unlock instead
+      await updatePreferences({ ...preferences, biometricsEnabled: true });
+    },
+    [
+      preferences,
+      masterKey,
+      biometricSupport,
+      storeBiometricKey,
+      forgetBiometricKey,
+      updatePreferences,
+    ],
+  );
+
+  const canUseBiometricUnlock =
+    preferences.biometricsEnabled &&
+    biometricSupport.available &&
+    biometricKeySaved;
 
   const securityIssues = useMemo(
     () => (isUnlocked ? analyzeSecurity(items) : []),
@@ -338,7 +475,12 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       preferences,
       securityIssues,
       error,
+      biometricSupport,
+      canUseBiometricUnlock,
       unlock,
+      unlockWithBiometrics,
+      setBiometricsEnabled,
+      forgetBiometricKey,
       lock,
       extendAutoLock,
       refreshEntries,
@@ -361,7 +503,12 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       preferences,
       securityIssues,
       error,
+      biometricSupport,
+      canUseBiometricUnlock,
       unlock,
+      unlockWithBiometrics,
+      setBiometricsEnabled,
+      forgetBiometricKey,
       lock,
       extendAutoLock,
       refreshEntries,

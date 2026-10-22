@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,14 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { KeyRound, AlertTriangle, X, Shield } from 'lucide-react-native';
+import {
+  KeyRound,
+  AlertTriangle,
+  X,
+  Shield,
+  Fingerprint,
+  ScanFace,
+} from 'lucide-react-native';
 import { colors, radii, spacing } from '../theme';
 
 type Props = {
@@ -21,6 +28,9 @@ type Props = {
   required?: boolean;
   onClose: () => void;
   onSubmit: (key: string) => Promise<void>;
+  /** Shown only in unlock mode; prompts automatically when the modal opens */
+  onBiometricUnlock?: () => Promise<void>;
+  biometricLabel?: string;
 };
 
 export function MasterKeyModal({
@@ -30,11 +40,17 @@ export function MasterKeyModal({
   required,
   onClose,
   onSubmit,
+  onBiometricUnlock,
+  biometricLabel = 'Biometrics',
 }: Props) {
   const [key, setKey] = useState('');
   const [confirmKey, setConfirmKey] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const autoPrompted = useRef(false);
+
+  const showBiometric = !isSetup && Boolean(onBiometricUnlock);
+  const BiometricIcon = /face/i.test(biometricLabel) ? ScanFace : Fingerprint;
 
   useEffect(() => {
     if (!visible) {
@@ -42,8 +58,30 @@ export function MasterKeyModal({
       setConfirmKey('');
       setError(null);
       setSubmitting(false);
+      autoPrompted.current = false;
     }
   }, [visible]);
+
+  const handleBiometric = async () => {
+    if (!onBiometricUnlock) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onBiometricUnlock();
+    } catch (err: any) {
+      setError(err?.message || `${biometricLabel} unlock failed.`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  useEffect(() => {
+    if (visible && showBiometric && !autoPrompted.current) {
+      autoPrompted.current = true;
+      void handleBiometric();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, showBiometric]);
 
   const handleClose = () => {
     if (required && isSetup) return;
@@ -149,7 +187,7 @@ export function MasterKeyModal({
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
-            autoFocus
+            autoFocus={!showBiometric}
             style={styles.input}
             editable={!submitting && !isLoading}
             onSubmitEditing={isSetup ? undefined : handleSubmit}
@@ -189,6 +227,22 @@ export function MasterKeyModal({
               </Text>
             )}
           </Pressable>
+
+          {showBiometric ? (
+            <Pressable
+              style={[
+                styles.biometricBtn,
+                (submitting || isLoading) && styles.submitDisabled,
+              ]}
+              onPress={handleBiometric}
+              disabled={submitting || isLoading}
+            >
+              <BiometricIcon size={18} color={colors.accent} />
+              <Text style={styles.biometricText}>
+                Unlock with {biometricLabel}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -333,5 +387,22 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 14,
     fontWeight: '700',
+  },
+  biometricBtn: {
+    height: 50,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.bgElevated,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: spacing.sm,
+  },
+  biometricText: {
+    color: colors.accent,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

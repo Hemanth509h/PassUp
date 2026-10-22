@@ -46,6 +46,9 @@ export const Vaultpage: React.FC = () => {
     hasMasterKey,
     autoLockSecondsLeft,
     unlock,
+    unlockWithBiometrics,
+    canUseBiometricUnlock,
+    biometricSupport,
     lock,
     extendAutoLock,
     createItem,
@@ -575,6 +578,15 @@ export const Vaultpage: React.FC = () => {
           await unlock(key);
           setShowUnlockModal(false);
         }}
+        biometricLabel={biometricSupport.label}
+        onBiometricUnlock={
+          canUseBiometricUnlock
+            ? async () => {
+                await unlockWithBiometrics();
+                setShowUnlockModal(false);
+              }
+            : undefined
+        }
       />
     </View>
   );

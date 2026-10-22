@@ -146,6 +146,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     await vault.updatePreferences(newPrefs);
   };
 
+  const handleBiometricToggle = async (enabled: boolean) => {
+    try {
+      await vault.setBiometricsEnabled(enabled);
+      propOnUpdatePreferences?.({ ...preferences, biometricsEnabled: enabled });
+      if (enabled && !vault.isUnlocked) {
+        Alert.alert(
+          `${vault.biometricSupport.label} Enabled`,
+          `Unlock with your Master Key once to finish setting up ${vault.biometricSupport.label}.`
+        );
+      }
+    } catch (error: any) {
+      Alert.alert(
+        "Biometric Unlock",
+        error?.message || "Could not update biometric unlock."
+      );
+    }
+  };
+
   // -----------------------------
   // Server / Sync
   // -----------------------------
@@ -434,6 +452,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsRecovering(true);
     try {
       await recoveryApi.resetMasterKey(words, recoveryNewKey);
+      await vault.forgetBiometricKey();
       vault.lock();
       setShowRecoveryReset(false);
       setRecoverySeedInput("");
@@ -471,6 +490,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       propOnLogout();
     } else {
       vault.lock();
+      await vault.forgetBiometricKey();
       await authApi.logout();
       await clearToken();
       await clearUser();
@@ -558,6 +578,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               propOnResetVault();
             } else {
               try {
+                await vault.forgetBiometricKey();
                 await AsyncStorage.clear();
               } catch {}
               router.replace("/pages/login");
@@ -725,17 +746,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Fingerprint size={15} color="#60a5fa" />
                 <Text style={styles.settingTitle}>Biometric Quick Unlock</Text>
               </View>
-              <Text style={styles.settingDescription}>Touch ID / Face ID</Text>
+              <Text style={styles.settingDescription}>
+                {vault.biometricSupport.available
+                  ? `Unlock the vault with ${vault.biometricSupport.label}`
+                  : "Not available — set up fingerprint or Face ID on this device"}
+              </Text>
             </View>
 
             <Switch
               value={preferences.biometricsEnabled}
-              onValueChange={(value) =>
-                handleUpdatePreferences({
-                  ...preferences,
-                  biometricsEnabled: value,
-                })
+              disabled={
+                !vault.biometricSupport.available &&
+                !preferences.biometricsEnabled
               }
+              onValueChange={handleBiometricToggle}
               trackColor={{
                 false: "#17264a",
                 true: "#2563eb",
