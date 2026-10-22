@@ -88,26 +88,32 @@ export function mongoDocToRecord(doc: IVaultEntry): VaultEntryRecord {
   };
 }
 
+/**
+ * Match on (userId, entryID) — the stable logical key — not _id.
+ * Entries created before the SQLite migration have ObjectId _ids in Mongo, so
+ * an _id match misses them and the upsert tries to insert a second copy,
+ * failing with E11000 duplicate key on entryID.
+ */
 export async function upsertMongoEntry(record: VaultEntryRecord): Promise<void> {
   await VaultEntry.findOneAndUpdate(
-    { _id: record._id, userId: record.userId },
+    { userId: record.userId, entryID: record.entryID },
     {
-      _id: record._id,
-      userId: record.userId,
-      entryID: record.entryID,
-      title: record.title,
-      category: record.category,
-      url: record.url,
-      username: record.username,
-      email: record.email,
-      password: record.password,
-      notes: record.notes,
-      tags: record.tags || [],
-      strength: record.strength,
-      favorite: Boolean(record.favorite),
-      cardDetails: record.cardDetails,
-      createdAt: new Date(record.createdAt),
-      updatedAt: new Date(record.updatedAt),
+      $setOnInsert: { _id: record._id },
+      $set: {
+        title: record.title,
+        category: record.category,
+        url: record.url,
+        username: record.username,
+        email: record.email,
+        password: record.password,
+        notes: record.notes,
+        tags: record.tags || [],
+        strength: record.strength,
+        favorite: Boolean(record.favorite),
+        cardDetails: record.cardDetails,
+        createdAt: new Date(record.createdAt),
+        updatedAt: new Date(record.updatedAt),
+      },
     },
     { upsert: true, new: true, setDefaultsOnInsert: true, timestamps: false },
   );
@@ -116,8 +122,12 @@ export async function upsertMongoEntry(record: VaultEntryRecord): Promise<void> 
 export async function deleteMongoEntry(
   id: string,
   userId: string,
+  entryID?: string,
 ): Promise<boolean> {
-  const result = await VaultEntry.deleteOne({ _id: id, userId });
+  const result = await VaultEntry.deleteOne({
+    userId,
+    $or: entryID ? [{ _id: id }, { entryID }] : [{ _id: id }],
+  });
   return result.deletedCount > 0;
 }
 

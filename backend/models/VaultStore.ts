@@ -209,9 +209,7 @@ export const VaultStore = {
 
   replaceAllForUser(userId: string, records: VaultEntryRecord[]): number {
     const db = getVaultDb();
-    db.prepare(`DELETE FROM vault_entries WHERE user_id = ?`).run(userId);
-
-    const upsert = db.prepare(
+    const insert = db.prepare(
       `INSERT INTO vault_entries (
         id, user_id, entry_id, title, category, url, username, email,
         password, notes, tags, strength, favorite, card_details,
@@ -219,28 +217,45 @@ export const VaultStore = {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
-    for (const record of records) {
-      upsert.run(
-        record._id,
-        userId,
-        record.entryID,
-        record.title,
-        record.category,
-        record.url ?? null,
-        record.username ?? null,
-        record.email ?? null,
-        record.password,
-        record.notes ?? null,
-        JSON.stringify(record.tags || []),
-        record.strength ?? null,
-        record.favorite ? 1 : 0,
-        record.cardDetails ?? null,
-        record.createdAt,
-        record.updatedAt,
-      );
+    // entry_id is UNIQUE — keep only the first copy of any duplicated entryID
+    const seen = new Set<string>();
+    const unique = records.filter((record) => {
+      if (seen.has(record.entryID)) return false;
+      seen.add(record.entryID);
+      return true;
+    });
+
+    // All-or-nothing, so a failed insert can't leave the user's cache wiped
+    db.exec("BEGIN");
+    try {
+      db.prepare(`DELETE FROM vault_entries WHERE user_id = ?`).run(userId);
+      for (const record of unique) {
+        insert.run(
+          record._id,
+          userId,
+          record.entryID,
+          record.title,
+          record.category,
+          record.url ?? null,
+          record.username ?? null,
+          record.email ?? null,
+          record.password,
+          record.notes ?? null,
+          JSON.stringify(record.tags || []),
+          record.strength ?? null,
+          record.favorite ? 1 : 0,
+          record.cardDetails ?? null,
+          record.createdAt,
+          record.updatedAt,
+        );
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
     }
 
-    return records.length;
+    return unique.length;
   },
 
   update(

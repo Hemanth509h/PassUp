@@ -275,8 +275,9 @@ router.put("/entries/:id", protect, async (req, res) => {
 router.delete("/entries/:id", protect, async (req, res) => {
   try {
     const id = String(req.params.id);
+    const existing = VaultStore.findByIdForUser(id, req.userId!);
     const deleted = VaultStore.deleteByIdForUser(id, req.userId!);
-    await deleteMongoEntry(id, req.userId!);
+    await deleteMongoEntry(id, req.userId!, existing?.entryID);
     if (!deleted) {
       return res
         .status(404)
