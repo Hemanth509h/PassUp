@@ -32,6 +32,7 @@ import {
 
 import type { CreateVaultItemInput, ItemCategory, VaultItem } from '../app/types';
 import { colors, radii, spacing } from '../theme';
+import { formatGroupPath, parseGroupPath } from '../utils/groups';
 
 export type VaultItemModalMode = 'view' | 'edit' | 'create';
 
@@ -40,6 +41,7 @@ type Props = {
   mode?: VaultItemModalMode;
   initialItem?: VaultItem | null;
   existingGroups?: string[];
+  subGroupsByParent?: Record<string, string[]>;
   defaultGroup?: string;
   onClose: () => void;
   onSubmit: (input: CreateVaultItemInput) => Promise<void>;
@@ -63,6 +65,7 @@ const emptyForm = {
   email: '',
   password: '',
   group: '',
+  subGroup: '',
   url: '',
   notes: '',
   favorite: false,
@@ -152,6 +155,7 @@ export function VaultItemModal({
   mode = 'create',
   initialItem,
   existingGroups = [],
+  subGroupsByParent = {},
   defaultGroup,
   onClose,
   onSubmit,
@@ -168,6 +172,8 @@ export function VaultItemModal({
   const [showEditSecret, setShowEditSecret] = useState(false);
   const [groupDropdownOpen, setGroupDropdownOpen] = useState(false);
   const [creatingCustomGroup, setCreatingCustomGroup] = useState(false);
+  const [subGroupDropdownOpen, setSubGroupDropdownOpen] = useState(false);
+  const [creatingCustomSubGroup, setCreatingCustomSubGroup] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -179,15 +185,19 @@ export function VaultItemModal({
     setShowEditSecret(false);
     setGroupDropdownOpen(false);
     setCreatingCustomGroup(false);
+    setSubGroupDropdownOpen(false);
+    setCreatingCustomSubGroup(false);
     setCopiedKey(null);
     if (initialItem) {
+      const parsed = parseGroupPath(initialItem.group);
       setForm({
         title: initialItem.title || '',
         category: initialItem.category || 'login',
         username: initialItem.username || '',
         email: initialItem.email || '',
         password: initialItem.password || '',
-        group: initialItem.group || '',
+        group: parsed.group,
+        subGroup: parsed.subGroup,
         url: initialItem.url || '',
         notes: initialItem.notes || '',
         favorite: Boolean(initialItem.favorite),
@@ -197,7 +207,12 @@ export function VaultItemModal({
         cvv: initialItem.cardDetails?.cvv || '',
       });
     } else {
-      setForm({ ...emptyForm, group: defaultGroup || '' });
+      const parsedDefault = parseGroupPath(defaultGroup);
+      setForm({
+        ...emptyForm,
+        group: parsedDefault.group,
+        subGroup: parsedDefault.subGroup,
+      });
     }
     setError(null);
   }, [visible, initialItem, mode, defaultGroup]);
@@ -233,7 +248,7 @@ export function VaultItemModal({
       username: form.username.trim() || undefined,
       email: form.email.trim() || undefined,
       password: form.password || undefined,
-      group: form.group.trim(),
+      group: formatGroupPath(form.group, form.subGroup),
       url: form.url.trim() || undefined,
       notes: form.notes.trim() || undefined,
       favorite: form.favorite,
@@ -279,6 +294,10 @@ export function VaultItemModal({
     ...existingGroups,
     ...STARTER_GROUPS.filter((g) => !existingGroups.includes(g)),
   ];
+  const activeParent = form.group.trim();
+  const availableSubGroups = activeParent
+    ? subGroupsByParent[activeParent] || []
+    : [];
   const title = isView
     ? form.title || 'Vault Entry'
     : initialItem
@@ -472,7 +491,11 @@ export function VaultItemModal({
                   {form.group.trim() ? (
                     <View style={styles.groupBadge}>
                       <Folder size={12} color={colors.accent} />
-                      <Text style={styles.groupBadgeText}>{form.group}</Text>
+                      <Text style={styles.groupBadgeText}>
+                        {form.subGroup.trim()
+                          ? `${form.group.trim()} › ${form.subGroup.trim()}`
+                          : form.group.trim()}
+                      </Text>
                     </View>
                   ) : null}
                   {form.favorite ? (
@@ -613,8 +636,11 @@ export function VaultItemModal({
                       ]}
                       onPress={() => {
                         update('group', '');
+                        update('subGroup', '');
                         setCreatingCustomGroup(false);
+                        setCreatingCustomSubGroup(false);
                         setGroupDropdownOpen(false);
+                        setSubGroupDropdownOpen(false);
                       }}
                     >
                       <Text style={styles.dropdownOptionText}>
@@ -635,6 +661,10 @@ export function VaultItemModal({
                             active && styles.dropdownOptionActive,
                           ]}
                           onPress={() => {
+                            if (form.group.trim() !== groupName) {
+                              update('subGroup', '');
+                              setCreatingCustomSubGroup(false);
+                            }
                             update('group', groupName);
                             setCreatingCustomGroup(false);
                             setGroupDropdownOpen(false);
@@ -684,6 +714,124 @@ export function VaultItemModal({
                     onChangeText={(v) => update('group', v)}
                     maxLength={40}
                   />
+                ) : null}
+
+                {activeParent ? (
+                  <>
+                    <Text style={styles.label}>Sub group (optional)</Text>
+                    <Pressable
+                      style={[
+                        styles.dropdownTrigger,
+                        subGroupDropdownOpen && styles.dropdownTriggerOpen,
+                      ]}
+                      onPress={() => setSubGroupDropdownOpen((v) => !v)}
+                    >
+                      <Folder
+                        size={15}
+                        color={
+                          form.subGroup.trim() ? colors.accent : colors.textDim
+                        }
+                      />
+                      <Text
+                        style={[
+                          styles.dropdownTriggerText,
+                          !form.subGroup.trim() && styles.dropdownPlaceholder,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {form.subGroup.trim() || 'Select a sub group'}
+                      </Text>
+                      {subGroupDropdownOpen ? (
+                        <ChevronUp size={16} color={colors.accent} />
+                      ) : (
+                        <ChevronDown size={16} color={colors.textMuted} />
+                      )}
+                    </Pressable>
+
+                    {subGroupDropdownOpen ? (
+                      <View style={styles.dropdownMenu}>
+                        <Pressable
+                          style={[
+                            styles.dropdownOption,
+                            !form.subGroup.trim() &&
+                              !creatingCustomSubGroup &&
+                              styles.dropdownOptionActive,
+                          ]}
+                          onPress={() => {
+                            update('subGroup', '');
+                            setCreatingCustomSubGroup(false);
+                            setSubGroupDropdownOpen(false);
+                          }}
+                        >
+                          <Text style={styles.dropdownOptionText}>
+                            No sub group (Top level)
+                          </Text>
+                          {!form.subGroup.trim() && !creatingCustomSubGroup ? (
+                            <Check size={14} color={colors.accent} />
+                          ) : null}
+                        </Pressable>
+
+                        {availableSubGroups.map((subName) => {
+                          const active = form.subGroup.trim() === subName;
+                          return (
+                            <Pressable
+                              key={subName}
+                              style={[
+                                styles.dropdownOption,
+                                active && styles.dropdownOptionActive,
+                              ]}
+                              onPress={() => {
+                                update('subGroup', subName);
+                                setCreatingCustomSubGroup(false);
+                                setSubGroupDropdownOpen(false);
+                              }}
+                            >
+                              <View style={styles.dropdownOptionLeft}>
+                                <Folder size={13} color={colors.accent} />
+                                <Text style={styles.dropdownOptionText}>
+                                  {subName}
+                                </Text>
+                              </View>
+                              {active ? (
+                                <Check size={14} color={colors.accent} />
+                              ) : null}
+                            </Pressable>
+                          );
+                        })}
+
+                        <Pressable
+                          style={[
+                            styles.dropdownOption,
+                            styles.dropdownOptionCreate,
+                          ]}
+                          onPress={() => {
+                            setCreatingCustomSubGroup(true);
+                            setSubGroupDropdownOpen(false);
+                          }}
+                        >
+                          <View style={styles.dropdownOptionLeft}>
+                            <FolderPlus size={13} color={colors.accent} />
+                            <Text style={styles.dropdownCreateText}>
+                              Create new sub group…
+                            </Text>
+                          </View>
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    {creatingCustomSubGroup ||
+                    (form.subGroup.trim() !== '' &&
+                      !availableSubGroups.includes(form.subGroup.trim())) ? (
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Sub group name (e.g. Cloud, Banking)"
+                        placeholderTextColor={colors.textDim}
+                        value={form.subGroup}
+                        onChangeText={(v) => update('subGroup', v)}
+                        maxLength={40}
+                      />
+                    ) : null}
+                  </>
                 ) : null}
 
                 {(form.category === 'login' || form.category === 'api_key') && (

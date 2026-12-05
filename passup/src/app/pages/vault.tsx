@@ -34,6 +34,7 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
+  CornerDownRight,
   Layers,
 } from 'lucide-react-native';
 
@@ -43,6 +44,7 @@ import { PassUpLogo } from '../../components/PassUpLogo';
 import { VaultItemModal } from '../../components/VaultItemModal';
 import { useVault } from '../../context/VaultContext';
 import { colors, radii, spacing } from '../../theme';
+import { formatGroupPath, parseGroupPath } from '../../utils/groups';
 import type { CreateVaultItemInput, ItemCategory, VaultItem } from '../types';
 
 export const Vaultpage: React.FC = () => {
@@ -50,6 +52,8 @@ export const Vaultpage: React.FC = () => {
   const {
     items,
     groups,
+    subGroupsByParent,
+    allGroupPaths,
     isUnlocked,
     isLoading,
     hasMasterKey,
@@ -63,7 +67,6 @@ export const Vaultpage: React.FC = () => {
     createItem,
     updateItem,
     deleteItem,
-    toggleFavorite,
     assignGroup,
     renameGroup,
     removeGroup,
@@ -114,20 +117,32 @@ export const Vaultpage: React.FC = () => {
   const hasUngroupedItems = items.some((item) => !item.group?.trim());
 
   useEffect(() => {
-    if (selectedGroup && !groups.includes(selectedGroup)) {
+    if (
+      selectedGroup &&
+      !groups.includes(selectedGroup) &&
+      !allGroupPaths.includes(selectedGroup)
+    ) {
       setSelectedGroup(null);
     }
-  }, [groups, selectedGroup]);
+  }, [groups, allGroupPaths, selectedGroup]);
 
   const groupCounts = useMemo(() => {
-    const counts = new Map<string, number>();
+    const parentCounts = new Map<string, number>();
+    const pathCounts = new Map<string, number>();
     let ungrouped = 0;
     for (const item of items) {
-      const g = item.group?.trim();
-      if (g) counts.set(g, (counts.get(g) ?? 0) + 1);
-      else ungrouped += 1;
+      const parsed = parseGroupPath(item.group);
+      if (parsed.group) {
+        parentCounts.set(parsed.group, (parentCounts.get(parsed.group) ?? 0) + 1);
+        pathCounts.set(
+          parsed.fullPath,
+          (pathCounts.get(parsed.fullPath) ?? 0) + 1,
+        );
+      } else {
+        ungrouped += 1;
+      }
     }
-    return { counts, ungrouped };
+    return { parentCounts, pathCounts, ungrouped };
   }, [items]);
 
   const filteredItems = useMemo(() => {
@@ -138,8 +153,17 @@ export const Vaultpage: React.FC = () => {
         if (item.category !== selectedCategory) return false;
       }
       if (selectedGroup !== null) {
-        const group = item.group?.trim() || '';
-        if (group !== selectedGroup) return false;
+        const itemParsed = parseGroupPath(item.group);
+        if (selectedGroup === '') {
+          if (itemParsed.fullPath !== '') return false;
+        } else {
+          const selParsed = parseGroupPath(selectedGroup);
+          if (selParsed.subGroup) {
+            if (itemParsed.fullPath !== selParsed.fullPath) return false;
+          } else if (itemParsed.group !== selParsed.group) {
+            return false;
+          }
+        }
       }
       if (!searchQuery.trim()) return true;
       const q = searchQuery.trim().toLowerCase();
@@ -156,33 +180,86 @@ export const Vaultpage: React.FC = () => {
   }, [items, selectedCategory, selectedGroup, searchQuery, isUnlocked]);
 
   const groupedSections = useMemo(() => {
-    const buckets = new Map<string, VaultItem[]>();
+    type SubBucket = { key: string; label: string; items: VaultItem[] };
+    type ParentBucket = {
+      key: string;
+      label: string;
+      totalCount: number;
+      directItems: VaultItem[];
+      subMap: Map<string, VaultItem[]>;
+    };
+
+    const parentBuckets = new Map<string, ParentBucket>();
+    const ungroupedItems: VaultItem[] = [];
+
     for (const item of filteredItems) {
-      const key = item.group?.trim() || '';
-      const list = buckets.get(key) || [];
-      list.push(item);
-      buckets.set(key, list);
+      const parsed = parseGroupPath(item.group);
+      if (!parsed.group) {
+        ungroupedItems.push(item);
+        continue;
+      }
+      let bucket = parentBuckets.get(parsed.group);
+      if (!bucket) {
+        bucket = {
+          key: parsed.group,
+          label: parsed.group,
+          totalCount: 0,
+          directItems: [],
+          subMap: new Map<string, VaultItem[]>(),
+        };
+        parentBuckets.set(parsed.group, bucket);
+      }
+      bucket.totalCount += 1;
+      if (parsed.subGroup) {
+        const subList = bucket.subMap.get(parsed.subGroup) || [];
+        subList.push(item);
+        bucket.subMap.set(parsed.subGroup, subList);
+      } else {
+        bucket.directItems.push(item);
+      }
     }
-    const namedKeys = [...buckets.keys()]
-      .filter((k) => k !== '')
-      .sort((a, b) => a.localeCompare(b));
-    const sections = namedKeys.map((key) => ({
-      key,
-      label: key,
-      items: buckets.get(key)!,
-    }));
-    if (buckets.has('')) {
+
+    const sections: {
+      key: string;
+      label: string;
+      totalCount: number;
+      directItems: VaultItem[];
+      subSections: SubBucket[];
+    }[] = [...parentBuckets.values()]
+      .sort((a, b) => a.label.localeCompare(b.label))
+      .map((bucket) => ({
+        key: bucket.key,
+        label: bucket.label,
+        totalCount: bucket.totalCount,
+        directItems: bucket.directItems,
+        subSections: [...bucket.subMap.entries()]
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([subLabel, subItems]) => ({
+            key: formatGroupPath(bucket.key, subLabel),
+            label: subLabel,
+            items: subItems,
+          })),
+      }));
+
+    if (ungroupedItems.length > 0) {
       sections.push({
         key: '',
         label: 'Ungrouped',
-        items: buckets.get('')!,
+        totalCount: ungroupedItems.length,
+        directItems: ungroupedItems,
+        subSections: [],
       });
     }
     return sections;
   }, [filteredItems]);
 
   const showGroupedSections =
-    groupByFolder && groups.length > 0 && selectedGroup === null;
+    groupByFolder &&
+    groups.length > 0 &&
+    (selectedGroup === null ||
+      (selectedGroup !== '' &&
+        !parseGroupPath(selectedGroup).subGroup &&
+        (subGroupsByParent[selectedGroup]?.length ?? 0) > 0));
 
   const requireUnlock = () => setShowUnlockModal(true);
 
@@ -588,7 +665,9 @@ export const Vaultpage: React.FC = () => {
                 ? `All Groups (${items.length})`
                 : selectedGroup === ''
                   ? `Ungrouped (${groupCounts.ungrouped})`
-                  : `${selectedGroup} (${groupCounts.counts.get(selectedGroup) ?? 0})`}
+                  : parseGroupPath(selectedGroup).subGroup
+                    ? `${parseGroupPath(selectedGroup).group} › ${parseGroupPath(selectedGroup).subGroup} (${groupCounts.pathCounts.get(selectedGroup) ?? 0})`
+                    : `${selectedGroup} (${groupCounts.parentCounts.get(selectedGroup) ?? 0})`}
             </Text>
             {groupDropdownOpen ? (
               <ChevronUp size={15} color={colors.accent} />
@@ -643,23 +722,49 @@ export const Vaultpage: React.FC = () => {
               showsVerticalScrollIndicator={false}
               nestedScrollEnabled
             >
-              {[null, ...groups, ...(hasUngroupedItems ? [''] : [])].map(
-                (group) => {
-                  const selected = selectedGroup === group;
-                  const count =
-                    group === null
-                      ? items.length
-                      : group === ''
-                        ? groupCounts.ungrouped
-                        : (groupCounts.counts.get(group) ?? 0);
-                  const label =
-                    group === null
-                      ? 'All Groups'
-                      : group || 'Ungrouped';
-                  const isNamed = Boolean(group);
-                  return (
+              <View
+                style={[
+                  styles.groupMenuItem,
+                  selectedGroup === null && styles.groupMenuItemActive,
+                ]}
+              >
+                <Pressable
+                  style={styles.groupMenuItemLeft}
+                  onPress={() => {
+                    setSelectedGroup(null);
+                    setGroupDropdownOpen(false);
+                  }}
+                >
+                  <Folder
+                    size={14}
+                    color={
+                      selectedGroup === null ? colors.accent : colors.textMuted
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.groupMenuItemText,
+                      selectedGroup === null && styles.groupMenuItemTextActive,
+                    ]}
+                  >
+                    All Groups
+                  </Text>
+                </Pressable>
+                <View style={styles.groupMenuItemRight}>
+                  <Text style={styles.groupMenuCount}>{items.length}</Text>
+                  {selectedGroup === null ? (
+                    <Check size={14} color={colors.accent} />
+                  ) : null}
+                </View>
+              </View>
+
+              {groups.map((group) => {
+                const selected = selectedGroup === group;
+                const count = groupCounts.parentCounts.get(group) ?? 0;
+                const subs = subGroupsByParent[group] || [];
+                return (
+                  <React.Fragment key={group}>
                     <View
-                      key={group ?? '__all_groups__'}
                       style={[
                         styles.groupMenuItem,
                         selected && styles.groupMenuItemActive,
@@ -683,12 +788,12 @@ export const Vaultpage: React.FC = () => {
                           ]}
                           numberOfLines={1}
                         >
-                          {label}
+                          {group}
                         </Text>
                       </Pressable>
                       <View style={styles.groupMenuItemRight}>
                         <Text style={styles.groupMenuCount}>{count}</Text>
-                        {isUnlocked && isNamed && group ? (
+                        {isUnlocked ? (
                           <Pressable
                             style={styles.groupMenuEditBtn}
                             onPress={() => {
@@ -705,9 +810,107 @@ export const Vaultpage: React.FC = () => {
                         ) : null}
                       </View>
                     </View>
-                  );
-                },
-              )}
+
+                    {subs.map((sub) => {
+                      const subPath = formatGroupPath(group, sub);
+                      const subSelected = selectedGroup === subPath;
+                      const subCount = groupCounts.pathCounts.get(subPath) ?? 0;
+                      return (
+                        <View
+                          key={subPath}
+                          style={[
+                            styles.groupMenuItem,
+                            styles.groupSubMenuItem,
+                            subSelected && styles.groupMenuItemActive,
+                          ]}
+                        >
+                          <Pressable
+                            style={styles.groupMenuItemLeft}
+                            onPress={() => {
+                              setSelectedGroup(subPath);
+                              setGroupDropdownOpen(false);
+                            }}
+                          >
+                            <CornerDownRight
+                              size={13}
+                              color={
+                                subSelected ? colors.accent : colors.textDim
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.groupMenuItemText,
+                                subSelected && styles.groupMenuItemTextActive,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {sub}
+                            </Text>
+                          </Pressable>
+                          <View style={styles.groupMenuItemRight}>
+                            <Text style={styles.groupMenuCount}>{subCount}</Text>
+                            {isUnlocked ? (
+                              <Pressable
+                                style={styles.groupMenuEditBtn}
+                                onPress={() => {
+                                  setGroupDropdownOpen(false);
+                                  openGroupManager(subPath);
+                                }}
+                                hitSlop={6}
+                              >
+                                <Pencil size={11} color={colors.textMuted} />
+                              </Pressable>
+                            ) : null}
+                            {subSelected ? (
+                              <Check size={14} color={colors.accent} />
+                            ) : null}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </React.Fragment>
+                );
+              })}
+
+              {hasUngroupedItems ? (
+                <View
+                  style={[
+                    styles.groupMenuItem,
+                    selectedGroup === '' && styles.groupMenuItemActive,
+                  ]}
+                >
+                  <Pressable
+                    style={styles.groupMenuItemLeft}
+                    onPress={() => {
+                      setSelectedGroup('');
+                      setGroupDropdownOpen(false);
+                    }}
+                  >
+                    <Folder
+                      size={14}
+                      color={
+                        selectedGroup === '' ? colors.accent : colors.textMuted
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.groupMenuItemText,
+                        selectedGroup === '' && styles.groupMenuItemTextActive,
+                      ]}
+                    >
+                      Ungrouped
+                    </Text>
+                  </Pressable>
+                  <View style={styles.groupMenuItemRight}>
+                    <Text style={styles.groupMenuCount}>
+                      {groupCounts.ungrouped}
+                    </Text>
+                    {selectedGroup === '' ? (
+                      <Check size={14} color={colors.accent} />
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
 
               {isUnlocked ? (
                 <Pressable
@@ -787,7 +990,9 @@ export const Vaultpage: React.FC = () => {
             groupedSections.map((section) => {
               const isNamed = section.key !== '';
               const expanded =
-                Boolean(searchQuery.trim()) || expandedGroups.has(section.key);
+                Boolean(searchQuery.trim()) ||
+                selectedGroup === section.key ||
+                expandedGroups.has(section.key);
               return (
                 <View
                   key={section.key || '__ungrouped__'}
@@ -816,8 +1021,11 @@ export const Vaultpage: React.FC = () => {
                           {section.label}
                         </Text>
                         <Text style={styles.groupHeaderSub}>
-                          {section.items.length}{' '}
-                          {section.items.length === 1 ? 'password' : 'passwords'}
+                          {section.totalCount}{' '}
+                          {section.totalCount === 1 ? 'password' : 'passwords'}
+                          {section.subSections.length > 0
+                            ? ` · ${section.subSections.length} sub ${section.subSections.length === 1 ? 'group' : 'groups'}`
+                            : ''}
                           {expanded ? '' : ' · Tap to view'}
                         </Text>
                       </View>
@@ -858,7 +1066,109 @@ export const Vaultpage: React.FC = () => {
 
                   {expanded ? (
                     <View style={styles.groupDropdownBody}>
-                      {section.items.map((item) => renderVaultCard(item, false))}
+                      {section.directItems.map((item) =>
+                        renderVaultCard(item, false),
+                      )}
+
+                      {section.subSections.map((sub) => {
+                        const subExpanded =
+                          Boolean(searchQuery.trim()) ||
+                          expandedGroups.has(sub.key);
+                        return (
+                          <View
+                            key={sub.key}
+                            style={[
+                              styles.subGroupSection,
+                              subExpanded && styles.groupSectionExpanded,
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.subGroupHeader,
+                                subExpanded && styles.groupHeaderExpanded,
+                              ]}
+                            >
+                              <Pressable
+                                style={styles.groupHeaderLeft}
+                                onPress={() => toggleGroupExpanded(sub.key)}
+                              >
+                                <CornerDownRight
+                                  size={14}
+                                  color={
+                                    subExpanded
+                                      ? colors.accent
+                                      : colors.textMuted
+                                  }
+                                />
+                                <View style={styles.groupHeaderTextWrap}>
+                                  <Text
+                                    style={styles.subGroupHeaderTitle}
+                                    numberOfLines={1}
+                                  >
+                                    {sub.label}
+                                  </Text>
+                                  <Text style={styles.groupHeaderSub}>
+                                    {sub.items.length}{' '}
+                                    {sub.items.length === 1
+                                      ? 'password'
+                                      : 'passwords'}
+                                    {subExpanded ? '' : ' · Tap to view'}
+                                  </Text>
+                                </View>
+                              </Pressable>
+
+                              <View style={styles.groupHeaderActions}>
+                                {isUnlocked ? (
+                                  <>
+                                    <Pressable
+                                      style={styles.groupHeaderBtn}
+                                      onPress={() => openGroupManager(sub.key)}
+                                      hitSlop={6}
+                                    >
+                                      <Pencil
+                                        size={12}
+                                        color={colors.textMuted}
+                                      />
+                                    </Pressable>
+                                    <Pressable
+                                      style={styles.groupHeaderBtn}
+                                      onPress={() => handleAddPress(sub.key)}
+                                      hitSlop={6}
+                                    >
+                                      <Plus size={13} color={colors.accent} />
+                                    </Pressable>
+                                  </>
+                                ) : null}
+                                <Pressable
+                                  style={styles.groupChevronWrap}
+                                  onPress={() => toggleGroupExpanded(sub.key)}
+                                  hitSlop={6}
+                                >
+                                  {subExpanded ? (
+                                    <ChevronDown
+                                      size={15}
+                                      color={colors.accent}
+                                    />
+                                  ) : (
+                                    <ChevronRight
+                                      size={15}
+                                      color={colors.textMuted}
+                                    />
+                                  )}
+                                </Pressable>
+                              </View>
+                            </View>
+
+                            {subExpanded ? (
+                              <View style={styles.groupDropdownBody}>
+                                {sub.items.map((item) =>
+                                  renderVaultCard(item, false),
+                                )}
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      })}
                     </View>
                   ) : null}
                 </View>
@@ -875,6 +1185,7 @@ export const Vaultpage: React.FC = () => {
         mode={itemModalMode}
         initialItem={editingItem}
         existingGroups={groups}
+        subGroupsByParent={subGroupsByParent}
         defaultGroup={defaultGroupForCreate}
         onClose={() => {
           setShowItemModal(false);
@@ -893,6 +1204,7 @@ export const Vaultpage: React.FC = () => {
         visible={showGroupModal}
         items={items}
         groups={groups}
+        subGroupsByParent={subGroupsByParent}
         initialGroup={managingGroup}
         onClose={() => {
           setShowGroupModal(false);
@@ -1245,6 +1557,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  groupSubMenuItem: {
+    paddingLeft: 26,
+    backgroundColor: colors.bgElevated,
+  },
   groupMenuItemActive: {
     backgroundColor: colors.primarySoft,
   },
@@ -1343,6 +1659,26 @@ const styles = StyleSheet.create({
   groupDropdownBody: {
     padding: 8,
     gap: 8,
+  },
+  subGroupSection: {
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bgElevated,
+    overflow: 'hidden',
+  },
+  subGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: colors.surface,
+  },
+  subGroupHeaderTitle: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '700',
   },
   groupHeaderActions: {
     flexDirection: 'row',

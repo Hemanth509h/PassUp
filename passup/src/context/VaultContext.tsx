@@ -12,6 +12,11 @@ import * as Clipboard from 'expo-clipboard';
 
 import { vaultApi } from '../apis/apis';
 import {
+  formatGroupPath,
+  getGroupHierarchy,
+  parseGroupPath,
+} from '../utils/groups';
+import {
   clearBiometricMasterKey,
   getBiometricSupport,
   readBiometricMasterKey,
@@ -88,6 +93,8 @@ const DEFAULT_PREFERENCES: VaultPreferences = {
 type VaultContextValue = {
   items: VaultItem[];
   groups: string[];
+  subGroupsByParent: Record<string, string[]>;
+  allGroupPaths: string[];
   isUnlocked: boolean;
   isLoading: boolean;
   hasMasterKey: boolean | null;
@@ -513,30 +520,81 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
 
   const renameGroup = useCallback(
     async (oldName: string, newName: string) => {
-      const from = oldName.trim();
-      const to = newName.trim();
-      if (!from || !to) throw new Error('Group name cannot be empty.');
-      if (from === to) return;
+      const from = parseGroupPath(oldName);
+      const to = parseGroupPath(newName);
+      if (!from.fullPath || !to.fullPath) {
+        throw new Error('Group name cannot be empty.');
+      }
+      if (from.fullPath === to.fullPath) return;
+
+      if (!from.subGroup && !to.subGroup) {
+        // Rename parent group + preserve any existing subgroups underneath it
+        if (!masterKey) throw new Error('Unlock the vault first.');
+        const matching = items.filter(
+          (item) => parseGroupPath(item.group).group === from.group,
+        );
+        if (matching.length === 0) return;
+
+        const updatedList = await Promise.all(
+          matching.map((item) => {
+            const parsed = parseGroupPath(item.group);
+            const nextPath = formatGroupPath(to.group, parsed.subGroup);
+            return vaultApi.updateEntry(item.id, { group: nextPath }, masterKey);
+          }),
+        );
+        const localMap = await readLocalGroups();
+        const updatedMap = new Map<string, VaultItem>();
+        for (const entry of updatedList) {
+          const orig = matching.find((m) => m.id === entry.id);
+          const parsed = parseGroupPath(orig?.group);
+          const nextPath = formatGroupPath(to.group, parsed.subGroup);
+          localMap[itemGroupKey(entry)] = nextPath;
+          updatedMap.set(entry.id, {
+            ...entry,
+            group: entry.group?.trim() || nextPath,
+          });
+        }
+        await writeLocalGroups(localMap);
+        setItems((prev) => prev.map((item) => updatedMap.get(item.id) ?? item));
+        extendAutoLock();
+        return;
+      }
+
       const targetIds = new Set(
         items
-          .filter((item) => (item.group?.trim() || '') === from)
+          .filter((item) => parseGroupPath(item.group).fullPath === from.fullPath)
           .map((item) => item.id),
       );
-      await batchUpdateItemGroup(targetIds, to);
+      await batchUpdateItemGroup(targetIds, to.fullPath);
     },
-    [items, batchUpdateItemGroup],
+    [items, masterKey, batchUpdateItemGroup, extendAutoLock],
   );
 
   const removeGroup = useCallback(
     async (groupName: string) => {
-      const target = groupName.trim();
-      if (!target) return;
+      const target = parseGroupPath(groupName);
+      if (!target.fullPath) return;
+
+      if (!target.subGroup) {
+        // Removing a parent group clears it (and any subgroups under it)
+        const targetIds = new Set(
+          items
+            .filter((item) => parseGroupPath(item.group).group === target.group)
+            .map((item) => item.id),
+        );
+        await batchUpdateItemGroup(targetIds, '');
+        return;
+      }
+
+      // Removing a subgroup moves its items back to the parent group
       const targetIds = new Set(
         items
-          .filter((item) => (item.group?.trim() || '') === target)
+          .filter(
+            (item) => parseGroupPath(item.group).fullPath === target.fullPath,
+          )
           .map((item) => item.id),
       );
-      await batchUpdateItemGroup(targetIds, '');
+      await batchUpdateItemGroup(targetIds, target.group);
     },
     [items, batchUpdateItemGroup],
   );
@@ -566,7 +624,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       if (isUnlocked) {
         setMasterKey(newKey);
         const entries = await vaultApi.listEntries(newKey);
-        setItems(entries);
+        setItems(await applyAndSyncLocalGroups(entries));
       }
       return true;
     },
@@ -617,17 +675,11 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     biometricSupport.available &&
     biometricKeySaved;
 
-  const groups = useMemo(
-    () =>
-      [
-        ...new Set(
-          items
-            .map((item) => item.group?.trim())
-            .filter((group): group is string => Boolean(group)),
-        ),
-      ].sort((a, b) => a.localeCompare(b)),
-    [items],
-  );
+  const {
+    parentGroups: groups,
+    subGroupsByParent,
+    allGroupPaths,
+  } = useMemo(() => getGroupHierarchy(items), [items]);
 
   const securityIssues = useMemo(
     () => (isUnlocked ? analyzeSecurity(items) : []),
@@ -638,6 +690,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     () => ({
       items,
       groups,
+      subGroupsByParent,
+      allGroupPaths,
       isUnlocked,
       isLoading,
       hasMasterKey,
@@ -670,6 +724,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     [
       items,
       groups,
+      subGroupsByParent,
+      allGroupPaths,
       isUnlocked,
       isLoading,
       hasMasterKey,

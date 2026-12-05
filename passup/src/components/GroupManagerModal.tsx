@@ -14,9 +14,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  CornerDownRight,
   Folder,
   FolderPlus,
   Pencil,
+  Plus,
   Search,
   Trash2,
   X,
@@ -24,6 +26,7 @@ import {
 
 import type { VaultItem } from '../app/types';
 import { colors, radii, spacing } from '../theme';
+import { formatGroupPath, parseGroupPath } from '../utils/groups';
 
 const PRESET_GROUPS = ['Personal', 'Work', 'Finance', 'Social', 'Shopping', 'Developer'];
 
@@ -31,6 +34,7 @@ type Props = {
   visible: boolean;
   items: VaultItem[];
   groups: string[];
+  subGroupsByParent?: Record<string, string[]>;
   initialGroup?: string | null;
   onClose: () => void;
   onAssignGroup: (itemIds: string[], groupName: string) => Promise<void>;
@@ -42,6 +46,7 @@ export function GroupManagerModal({
   visible,
   items,
   groups,
+  subGroupsByParent = {},
   initialGroup,
   onClose,
   onAssignGroup,
@@ -51,6 +56,7 @@ export function GroupManagerModal({
   const [view, setView] = useState<'list' | 'editor'>('list');
   const [editingGroup, setEditingGroup] = useState<string | null>(null);
   const [groupName, setGroupName] = useState('');
+  const [subGroupName, setSubGroupName] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [itemFilter, setItemFilter] = useState('');
   const [saving, setSaving] = useState(false);
@@ -59,18 +65,27 @@ export function GroupManagerModal({
   );
   const [error, setError] = useState<string | null>(null);
 
-  const openEditor = (targetGroup: string | null) => {
+  const openEditor = (targetGroup: string | null, presetParent?: string) => {
     setError(null);
     setConfirmDeleteGroup(null);
     setItemFilter('');
     setEditingGroup(targetGroup);
-    setGroupName(targetGroup ?? '');
     if (targetGroup) {
+      const parsed = parseGroupPath(targetGroup);
+      setGroupName(parsed.group);
+      setSubGroupName(parsed.subGroup);
       const members = items
-        .filter((item) => (item.group?.trim() || '') === targetGroup)
+        .filter((item) => {
+          const itemParsed = parseGroupPath(item.group);
+          return parsed.subGroup
+            ? itemParsed.fullPath === parsed.fullPath
+            : itemParsed.group === parsed.group;
+        })
         .map((item) => item.id);
       setSelectedIds(new Set(members));
     } else {
+      setGroupName(presetParent ?? '');
+      setSubGroupName('');
       setSelectedIds(new Set());
     }
     setView('editor');
@@ -93,13 +108,15 @@ export function GroupManagerModal({
   }, [visible, initialGroup]);
 
   const groupCounts = useMemo(() => {
-    const map = new Map<string, number>();
+    const parentTotals = new Map<string, number>();
+    const pathCounts = new Map<string, number>();
     for (const item of items) {
-      const g = item.group?.trim();
-      if (!g) continue;
-      map.set(g, (map.get(g) ?? 0) + 1);
+      const parsed = parseGroupPath(item.group);
+      if (!parsed.group) continue;
+      parentTotals.set(parsed.group, (parentTotals.get(parsed.group) ?? 0) + 1);
+      pathCounts.set(parsed.fullPath, (pathCounts.get(parsed.fullPath) ?? 0) + 1);
     }
-    return map;
+    return { parentTotals, pathCounts };
   }, [items]);
 
   const filteredItems = useMemo(() => {
@@ -125,11 +142,13 @@ export function GroupManagerModal({
 
   const handleSaveGroup = async () => {
     setError(null);
-    const trimmed = groupName.trim();
-    if (!trimmed) {
+    const parentTrimmed = groupName.trim();
+    const subTrimmed = subGroupName.trim();
+    if (!parentTrimmed) {
       setError('Enter a group name.');
       return;
     }
+    const targetPath = formatGroupPath(parentTrimmed, subTrimmed);
 
     if (!editingGroup && selectedIds.size === 0) {
       setError('Select at least one password to add to this group.');
@@ -139,24 +158,56 @@ export function GroupManagerModal({
     setSaving(true);
     try {
       if (editingGroup) {
-        const previousMemberIds = new Set(
-          items
-            .filter((item) => (item.group?.trim() || '') === editingGroup)
-            .map((item) => item.id),
-        );
-        const removedIds = [...previousMemberIds].filter(
-          (id) => !selectedIds.has(id),
-        );
-        const keptOrAddedIds = [...selectedIds];
+        const prevParsed = parseGroupPath(editingGroup);
+        if (!prevParsed.subGroup && !subTrimmed) {
+          // Editing a top-level parent group: preserve existing subgroups on kept members
+          const prevMembers = items.filter(
+            (item) => parseGroupPath(item.group).group === prevParsed.group,
+          );
+          const removedIds = prevMembers
+            .filter((item) => !selectedIds.has(item.id))
+            .map((item) => item.id);
 
-        if (keptOrAddedIds.length > 0) {
-          await onAssignGroup(keptOrAddedIds, trimmed);
-        }
-        if (removedIds.length > 0) {
-          await onAssignGroup(removedIds, '');
+          if (prevParsed.group !== parentTrimmed) {
+            await onRenameGroup(prevParsed.group, parentTrimmed);
+          }
+
+          const newlyAddedIds = [...selectedIds].filter(
+            (id) => !prevMembers.some((m) => m.id === id),
+          );
+          if (newlyAddedIds.length > 0) {
+            await onAssignGroup(newlyAddedIds, parentTrimmed);
+          }
+          if (removedIds.length > 0) {
+            await onAssignGroup(removedIds, '');
+          }
+        } else {
+          const previousMemberIds = new Set(
+            items
+              .filter(
+                (item) =>
+                  parseGroupPath(item.group).fullPath === prevParsed.fullPath,
+              )
+              .map((item) => item.id),
+          );
+          const removedIds = [...previousMemberIds].filter(
+            (id) => !selectedIds.has(id),
+          );
+          const keptOrAddedIds = [...selectedIds];
+
+          if (keptOrAddedIds.length > 0) {
+            await onAssignGroup(keptOrAddedIds, targetPath);
+          }
+          if (removedIds.length > 0) {
+            // Removing from a subgroup keeps items in the parent group
+            await onAssignGroup(
+              removedIds,
+              prevParsed.subGroup ? prevParsed.group : '',
+            );
+          }
         }
       } else {
-        await onAssignGroup([...selectedIds], trimmed);
+        await onAssignGroup([...selectedIds], targetPath);
       }
 
       if (groups.length === 0 || initialGroup !== undefined) {
@@ -245,8 +296,9 @@ export function GroupManagerModal({
           {confirmDeleteGroup ? (
             <View style={styles.confirmBox}>
               <Text style={styles.confirmText}>
-                Remove group &ldquo;{confirmDeleteGroup}&rdquo;? Passwords stay
-                in your vault as Ungrouped.
+                {parseGroupPath(confirmDeleteGroup).subGroup
+                  ? `Remove sub group "${confirmDeleteGroup}"? Passwords move back to "${parseGroupPath(confirmDeleteGroup).group}".`
+                  : `Remove group "${confirmDeleteGroup}" and any sub groups under it? Passwords stay in your vault as Ungrouped.`}
               </Text>
               <View style={styles.confirmActions}>
                 <Pressable
@@ -306,43 +358,105 @@ export function GroupManagerModal({
                   </Text>
                 ) : (
                   groups.map((group) => {
-                    const count = groupCounts.get(group) ?? 0;
+                    const count = groupCounts.parentTotals.get(group) ?? 0;
+                    const subGroups = subGroupsByParent[group] || [];
                     return (
-                      <View key={group} style={styles.groupRow}>
-                        <Pressable
-                          style={styles.groupRowMain}
-                          onPress={() => openEditor(group)}
-                        >
-                          <View style={styles.groupFolderIcon}>
-                            <Folder size={16} color={colors.accent} />
-                          </View>
-                          <View style={styles.groupRowCopy}>
-                            <Text style={styles.groupRowName} numberOfLines={1}>
-                              {group}
-                            </Text>
-                            <Text style={styles.groupRowCount}>
-                              {count} {count === 1 ? 'item' : 'items'}
-                            </Text>
-                          </View>
-                        </Pressable>
-
-                        <View style={styles.groupRowActions}>
+                      <View key={group} style={styles.groupBlock}>
+                        <View style={styles.groupRow}>
                           <Pressable
-                            style={styles.smallBtn}
+                            style={styles.groupRowMain}
                             onPress={() => openEditor(group)}
-                            hitSlop={6}
                           >
-                            <Pencil size={14} color={colors.textMuted} />
+                            <View style={styles.groupFolderIcon}>
+                              <Folder size={16} color={colors.accent} />
+                            </View>
+                            <View style={styles.groupRowCopy}>
+                              <Text style={styles.groupRowName} numberOfLines={1}>
+                                {group}
+                              </Text>
+                              <Text style={styles.groupRowCount}>
+                                {count} {count === 1 ? 'item' : 'items'}
+                                {subGroups.length > 0
+                                  ? ` · ${subGroups.length} sub ${subGroups.length === 1 ? 'group' : 'groups'}`
+                                  : ''}
+                              </Text>
+                            </View>
                           </Pressable>
-                          <Pressable
-                            style={[styles.smallBtn, styles.dangerBtn]}
-                            onPress={() => setConfirmDeleteGroup(group)}
-                            disabled={saving}
-                            hitSlop={6}
-                          >
-                            <Trash2 size={14} color={colors.danger} />
-                          </Pressable>
+
+                          <View style={styles.groupRowActions}>
+                            <Pressable
+                              style={styles.smallBtn}
+                              onPress={() => openEditor(null, group)}
+                              hitSlop={6}
+                            >
+                              <Plus size={14} color={colors.accent} />
+                            </Pressable>
+                            <Pressable
+                              style={styles.smallBtn}
+                              onPress={() => openEditor(group)}
+                              hitSlop={6}
+                            >
+                              <Pencil size={14} color={colors.textMuted} />
+                            </Pressable>
+                            <Pressable
+                              style={[styles.smallBtn, styles.dangerBtn]}
+                              onPress={() => setConfirmDeleteGroup(group)}
+                              disabled={saving}
+                              hitSlop={6}
+                            >
+                              <Trash2 size={14} color={colors.danger} />
+                            </Pressable>
+                          </View>
                         </View>
+
+                        {subGroups.map((sub) => {
+                          const subPath = formatGroupPath(group, sub);
+                          const subCount =
+                            groupCounts.pathCounts.get(subPath) ?? 0;
+                          return (
+                            <View key={subPath} style={styles.subGroupRow}>
+                              <Pressable
+                                style={styles.groupRowMain}
+                                onPress={() => openEditor(subPath)}
+                              >
+                                <CornerDownRight
+                                  size={14}
+                                  color={colors.textMuted}
+                                />
+                                <View style={styles.groupRowCopy}>
+                                  <Text
+                                    style={styles.subGroupName}
+                                    numberOfLines={1}
+                                  >
+                                    {sub}
+                                  </Text>
+                                  <Text style={styles.groupRowCount}>
+                                    {subCount}{' '}
+                                    {subCount === 1 ? 'item' : 'items'}
+                                  </Text>
+                                </View>
+                              </Pressable>
+
+                              <View style={styles.groupRowActions}>
+                                <Pressable
+                                  style={styles.smallBtn}
+                                  onPress={() => openEditor(subPath)}
+                                  hitSlop={6}
+                                >
+                                  <Pencil size={13} color={colors.textMuted} />
+                                </Pressable>
+                                <Pressable
+                                  style={[styles.smallBtn, styles.dangerBtn]}
+                                  onPress={() => setConfirmDeleteGroup(subPath)}
+                                  disabled={saving}
+                                  hitSlop={6}
+                                >
+                                  <Trash2 size={13} color={colors.danger} />
+                                </Pressable>
+                              </View>
+                            </View>
+                          );
+                        })}
                       </View>
                     );
                   })
@@ -362,6 +476,16 @@ export function GroupManagerModal({
                 placeholderTextColor={colors.textDim}
                 value={groupName}
                 onChangeText={setGroupName}
+                maxLength={40}
+              />
+
+              <Text style={styles.label}>Sub group (optional)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="e.g. AWS, Banking, Social"
+                placeholderTextColor={colors.textDim}
+                value={subGroupName}
+                onChangeText={setSubGroupName}
                 maxLength={40}
               />
 
@@ -647,6 +771,10 @@ const styles = StyleSheet.create({
   listScroll: {
     maxHeight: 320,
   },
+  groupBlock: {
+    marginBottom: 8,
+    gap: 6,
+  },
   groupRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -656,8 +784,25 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgElevated,
     borderWidth: 1,
     borderColor: colors.border,
-    marginBottom: 8,
     gap: 8,
+  },
+  subGroupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginLeft: 18,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 8,
+  },
+  subGroupName: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
   },
   groupRowMain: {
     flex: 1,
