@@ -26,6 +26,7 @@ import {
   Key,
   RefreshCw,
   Star,
+  Trash2,
   X,
 } from 'lucide-react-native';
 
@@ -42,6 +43,7 @@ type Props = {
   defaultGroup?: string;
   onClose: () => void;
   onSubmit: (input: CreateVaultItemInput) => Promise<void>;
+  onDelete?: (item: VaultItem) => Promise<void>;
   onCopy?: (text: string, label: string) => Promise<void> | void;
 };
 
@@ -153,11 +155,14 @@ export function VaultItemModal({
   defaultGroup,
   onClose,
   onSubmit,
+  onDelete,
   onCopy,
 }: Props) {
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [activeMode, setActiveMode] = useState<VaultItemModalMode>(mode);
   const [showSecrets, setShowSecrets] = useState(false);
   const [showEditSecret, setShowEditSecret] = useState(false);
@@ -168,6 +173,8 @@ export function VaultItemModal({
   useEffect(() => {
     if (!visible) return;
     setActiveMode(initialItem ? mode : 'create');
+    setConfirmingDelete(false);
+    setDeleting(false);
     setShowSecrets(false);
     setShowEditSecret(false);
     setGroupDropdownOpen(false);
@@ -249,6 +256,21 @@ export function VaultItemModal({
       setError(err?.message || 'Failed to save item.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!initialItem || !onDelete) return;
+    setError(null);
+    setDeleting(true);
+    try {
+      await onDelete(initialItem);
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to delete entry.');
+      setConfirmingDelete(false);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -380,14 +402,56 @@ export function VaultItemModal({
                 />
               </Pressable>
             ) : null}
+            {initialItem && onDelete ? (
+              <Pressable
+                style={[
+                  styles.deleteHeaderBtn,
+                  confirmingDelete && styles.deleteHeaderBtnActive,
+                ]}
+                onPress={() => setConfirmingDelete((v) => !v)}
+                disabled={submitting || deleting}
+                hitSlop={6}
+              >
+                <Trash2 size={15} color={colors.danger} />
+              </Pressable>
+            ) : null}
             <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
               <X size={18} color={colors.textMuted} />
             </Pressable>
           </View>
 
+          {confirmingDelete && initialItem ? (
+            <View style={styles.deleteConfirmBar}>
+              <Text style={styles.deleteConfirmText} numberOfLines={2}>
+                Delete &ldquo;{initialItem.title}&rdquo; permanently?
+              </Text>
+              <View style={styles.deleteConfirmActions}>
+                <Pressable
+                  style={styles.confirmCancelBtn}
+                  onPress={() => setConfirmingDelete(false)}
+                  disabled={deleting}
+                >
+                  <Text style={styles.confirmCancelText}>Keep</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.confirmDeleteBtn}
+                  onPress={handleConfirmDelete}
+                  disabled={deleting}
+                >
+                  {deleting ? (
+                    <ActivityIndicator size="small" color={colors.text} />
+                  ) : (
+                    <Text style={styles.confirmDeleteText}>Delete</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           <ScrollView
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
           >
             {error ? (
               <View style={styles.errorBox}>
@@ -898,6 +962,66 @@ const styles = StyleSheet.create({
   favoriteToggleActive: {
     backgroundColor: colors.warningSoft,
     borderColor: 'rgba(251,191,36,0.38)',
+  },
+  deleteHeaderBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    backgroundColor: colors.dangerSoft,
+    borderWidth: 1,
+    borderColor: 'rgba(248,113,113,0.32)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteHeaderBtnActive: {
+    borderColor: colors.danger,
+  },
+  deleteConfirmBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderRadius: radii.md,
+    padding: 10,
+    marginBottom: 12,
+  },
+  deleteConfirmText: {
+    flex: 1,
+    color: '#fecaca',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  deleteConfirmActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  confirmCancelBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  confirmCancelText: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  confirmDeleteBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.sm,
+    backgroundColor: '#dc2626',
+  },
+  confirmDeleteText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
   },
   closeBtn: {
     width: 36,

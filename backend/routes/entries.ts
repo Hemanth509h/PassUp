@@ -72,6 +72,17 @@ async function listCachedEntries(userId: string): Promise<VaultEntryRecord[]> {
   return entries;
 }
 
+/** Lookup an entry in SQLite, hydrating from MongoDB first if missing. */
+async function findCachedEntry(
+  id: string,
+  userId: string,
+): Promise<VaultEntryRecord | null> {
+  const cached = VaultStore.findByIdForUser(id, userId);
+  if (cached) return cached;
+  await listCachedEntries(userId);
+  return VaultStore.findByIdForUser(id, userId);
+}
+
 router.get("/entries", protect, async (req, res) => {
   try {
     const entries = await listCachedEntries(req.userId!);
@@ -217,7 +228,7 @@ router.put("/entries/:id", protect, async (req, res) => {
   const entryId = String(req.params.id);
 
   try {
-    const existing = VaultStore.findByIdForUser(entryId, req.userId!);
+    const existing = await findCachedEntry(entryId, req.userId!);
     if (!existing) {
       return res
         .status(404)
@@ -285,10 +296,14 @@ router.put("/entries/:id", protect, async (req, res) => {
 router.delete("/entries/:id", protect, async (req, res) => {
   try {
     const id = String(req.params.id);
-    const existing = VaultStore.findByIdForUser(id, req.userId!);
-    const deleted = VaultStore.deleteByIdForUser(id, req.userId!);
-    await deleteMongoEntry(id, req.userId!, existing?.entryID);
-    if (!deleted) {
+    const existing = await findCachedEntry(id, req.userId!);
+    const deletedLocal = VaultStore.deleteByIdForUser(id, req.userId!);
+    const deletedCloud = await deleteMongoEntry(
+      id,
+      req.userId!,
+      existing?.entryID,
+    );
+    if (!deletedLocal && !deletedCloud) {
       return res
         .status(404)
         .json({ status: "error", message: "Entry not found" });
@@ -308,10 +323,7 @@ router.get("/password/:id", protect, async (req, res) => {
         .status(400)
         .json({ status: "error", message: "Master Key header is required" });
     }
-    const entry = VaultStore.findByIdForUser(
-      String(req.params.id),
-      req.userId!,
-    );
+    const entry = await findCachedEntry(String(req.params.id), req.userId!);
     if (!entry) {
       return res
         .status(404)

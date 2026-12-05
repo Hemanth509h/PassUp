@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -55,10 +54,14 @@ export function GroupManagerModal({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [itemFilter, setItemFilter] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteGroup, setConfirmDeleteGroup] = useState<string | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   const openEditor = (targetGroup: string | null) => {
     setError(null);
+    setConfirmDeleteGroup(null);
     setItemFilter('');
     setEditingGroup(targetGroup);
     setGroupName(targetGroup ?? '');
@@ -76,6 +79,7 @@ export function GroupManagerModal({
   useEffect(() => {
     if (!visible) return;
     setError(null);
+    setConfirmDeleteGroup(null);
     setSaving(false);
     if (initialGroup !== undefined && initialGroup !== null) {
       openEditor(initialGroup || null);
@@ -168,26 +172,25 @@ export function GroupManagerModal({
     }
   };
 
-  const confirmRemoveGroup = (target: string) => {
-    Alert.alert(
-      'Remove Group',
-      `Remove "${target}"? Your passwords will stay in the vault as Ungrouped.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: () => {
-            setSaving(true);
-            onRemoveGroup(target)
-              .catch((err: any) =>
-                setError(err?.message || 'Failed to remove group.'),
-              )
-              .finally(() => setSaving(false));
-          },
-        },
-      ],
-    );
+  const handleConfirmRemoveGroup = async (target: string) => {
+    setError(null);
+    setSaving(true);
+    try {
+      await onRemoveGroup(target);
+      setConfirmDeleteGroup(null);
+      if (editingGroup === target) {
+        if (initialGroup !== undefined) {
+          onClose();
+        } else {
+          setEditingGroup(null);
+          setView('list');
+        }
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to remove group.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -205,6 +208,7 @@ export function GroupManagerModal({
                 style={styles.iconBtn}
                 onPress={() => {
                   setError(null);
+                  setConfirmDeleteGroup(null);
                   setView('list');
                 }}
                 hitSlop={8}
@@ -219,10 +223,53 @@ export function GroupManagerModal({
                   ? `Edit "${editingGroup}"`
                   : 'Create Group'}
             </Text>
+            {view === 'editor' && editingGroup ? (
+              <Pressable
+                style={[styles.iconBtn, styles.dangerBtn]}
+                onPress={() =>
+                  setConfirmDeleteGroup((curr) =>
+                    curr === editingGroup ? null : editingGroup,
+                  )
+                }
+                disabled={saving}
+                hitSlop={6}
+              >
+                <Trash2 size={15} color={colors.danger} />
+              </Pressable>
+            ) : null}
             <Pressable onPress={onClose} style={styles.iconBtn} hitSlop={8}>
               <X size={18} color={colors.textMuted} />
             </Pressable>
           </View>
+
+          {confirmDeleteGroup ? (
+            <View style={styles.confirmBox}>
+              <Text style={styles.confirmText}>
+                Remove group &ldquo;{confirmDeleteGroup}&rdquo;? Passwords stay
+                in your vault as Ungrouped.
+              </Text>
+              <View style={styles.confirmActions}>
+                <Pressable
+                  style={styles.confirmCancelBtn}
+                  onPress={() => setConfirmDeleteGroup(null)}
+                  disabled={saving}
+                >
+                  <Text style={styles.confirmCancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.confirmRemoveBtn}
+                  onPress={() => handleConfirmRemoveGroup(confirmDeleteGroup)}
+                  disabled={saving}
+                >
+                  {saving ? (
+                    <ActivityIndicator size="small" color={colors.text} />
+                  ) : (
+                    <Text style={styles.confirmRemoveText}>Remove</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
 
           {error ? (
             <View style={styles.errorBox}>
@@ -251,6 +298,7 @@ export function GroupManagerModal({
               <ScrollView
                 style={styles.listScroll}
                 showsVerticalScrollIndicator={false}
+                nestedScrollEnabled
               >
                 {groups.length === 0 ? (
                   <Text style={styles.emptyHint}>
@@ -288,7 +336,7 @@ export function GroupManagerModal({
                           </Pressable>
                           <Pressable
                             style={[styles.smallBtn, styles.dangerBtn]}
-                            onPress={() => confirmRemoveGroup(group)}
+                            onPress={() => setConfirmDeleteGroup(group)}
                             disabled={saving}
                             hitSlop={6}
                           >
@@ -373,6 +421,7 @@ export function GroupManagerModal({
               <ScrollView
                 style={styles.checklistScroll}
                 showsVerticalScrollIndicator={false}
+                nestedScrollEnabled
               >
                 {filteredItems.length === 0 ? (
                   <Text style={styles.emptyHint}>
@@ -516,6 +565,49 @@ const styles = StyleSheet.create({
     flex: 1,
     color: colors.danger,
     fontSize: 12,
+  },
+  confirmBox: {
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    borderRadius: radii.md,
+    padding: 12,
+    marginBottom: 12,
+    gap: 10,
+  },
+  confirmText: {
+    color: '#fecaca',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  confirmCancelBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  confirmCancelText: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  confirmRemoveBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: radii.sm,
+    backgroundColor: '#dc2626',
+  },
+  confirmRemoveText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
   },
   newGroupBanner: {
     flexDirection: 'row',

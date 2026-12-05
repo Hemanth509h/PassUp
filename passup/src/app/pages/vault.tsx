@@ -282,15 +282,14 @@ export const Vaultpage: React.FC = () => {
 
   const renderVaultCard = (item: VaultItem, showGroupLabel: boolean) =>
     isUnlocked ? (
-      <Pressable
-        key={item.id}
-        style={({ pressed }) => [
-          styles.itemCard,
-          pressed && styles.itemCardPressed,
-        ]}
-        onPress={() => openItemView(item)}
-      >
-        <View style={styles.itemLeft}>
+      <View key={item.id} style={styles.itemCard}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.itemLeft,
+            pressed && styles.itemLeftPressed,
+          ]}
+          onPress={() => openItemView(item)}
+        >
           <View style={styles.categoryIcon}>
             {getCategoryIcon(item.category)}
           </View>
@@ -316,56 +315,20 @@ export const Vaultpage: React.FC = () => {
               </Text>
             ) : null}
           </View>
-        </View>
+        </Pressable>
 
         <View style={styles.itemActions}>
-          <Pressable
-            style={styles.actionBtn}
-            onPress={(e) => {
-              e.stopPropagation();
-              toggleFavorite(item.id).catch((err) =>
-                Alert.alert('Error', err?.message || 'Failed'),
-              );
-            }}
-          >
-            <Star
-              size={14}
-              color={item.favorite ? colors.warning : colors.textDim}
-              fill={item.favorite ? colors.warning : 'transparent'}
-            />
-          </Pressable>
-
-          {(item.username || item.email) && (
-            <Pressable
-              style={styles.actionBtn}
-              onPress={(e) => {
-                e.stopPropagation();
-                handleCopy(
-                  item.username || item.email || '',
-                  'Username',
-                  `user-${item.id}`,
-                );
-              }}
-            >
-              {copiedId === `user-${item.id}` ? (
-                <Check size={14} color={colors.success} />
-              ) : (
-                <Text style={styles.userBtnText}>User</Text>
-              )}
-            </Pressable>
-          )}
-
           {(item.password || item.cardDetails?.cardNumber) && (
             <Pressable
               style={[styles.actionBtn, styles.copyBtn]}
-              onPress={(e) => {
-                e.stopPropagation();
+              onPress={() =>
                 handleCopy(
                   item.password || item.cardDetails?.cardNumber || '',
                   item.category === 'card' ? 'Card Number' : 'Password',
                   `pwd-${item.id}`,
-                );
-              }}
+                )
+              }
+              hitSlop={4}
             >
               {copiedId === `pwd-${item.id}` ? (
                 <Check size={14} color={colors.success} />
@@ -377,18 +340,15 @@ export const Vaultpage: React.FC = () => {
 
           <Pressable
             style={styles.actionBtn}
-            onPress={(e) => {
-              e.stopPropagation();
-              openItemEdit(item);
-            }}
+            onPress={() => openItemEdit(item)}
+            hitSlop={4}
           >
             <Pencil size={14} color={colors.textMuted} />
           </Pressable>
 
           <Pressable
             style={[styles.actionBtn, styles.deleteBtn]}
-            onPress={(e) => {
-              e.stopPropagation();
+            onPress={() => {
               Alert.alert(
                 'Delete Item',
                 `Delete "${item.title}" permanently?`,
@@ -405,11 +365,12 @@ export const Vaultpage: React.FC = () => {
                 ],
               );
             }}
+            hitSlop={4}
           >
             <Trash2 size={14} color={colors.danger} />
           </Pressable>
         </View>
-      </Pressable>
+      </View>
     ) : (
       <Pressable
         key={item.id}
@@ -677,72 +638,94 @@ export const Vaultpage: React.FC = () => {
 
         {groupDropdownOpen ? (
           <View style={styles.groupDropdownMenu}>
-            {[null, ...groups, ...(hasUngroupedItems ? [''] : [])].map(
-              (group) => {
-                const selected = selectedGroup === group;
-                const count =
-                  group === null
-                    ? items.length
-                    : group === ''
-                      ? groupCounts.ungrouped
-                      : (groupCounts.counts.get(group) ?? 0);
-                const label =
-                  group === null
-                    ? 'All Groups'
-                    : group || 'Ungrouped';
-                return (
-                  <Pressable
-                    key={group ?? '__all_groups__'}
-                    style={[
-                      styles.groupMenuItem,
-                      selected && styles.groupMenuItemActive,
-                    ]}
-                    onPress={() => {
-                      setSelectedGroup(group);
-                      setGroupDropdownOpen(false);
-                    }}
-                  >
-                    <View style={styles.groupMenuItemLeft}>
-                      <Folder
-                        size={14}
-                        color={selected ? colors.accent : colors.textMuted}
-                      />
-                      <Text
-                        style={[
-                          styles.groupMenuItemText,
-                          selected && styles.groupMenuItemTextActive,
-                        ]}
+            <ScrollView
+              style={styles.groupDropdownScroll}
+              showsVerticalScrollIndicator={false}
+              nestedScrollEnabled
+            >
+              {[null, ...groups, ...(hasUngroupedItems ? [''] : [])].map(
+                (group) => {
+                  const selected = selectedGroup === group;
+                  const count =
+                    group === null
+                      ? items.length
+                      : group === ''
+                        ? groupCounts.ungrouped
+                        : (groupCounts.counts.get(group) ?? 0);
+                  const label =
+                    group === null
+                      ? 'All Groups'
+                      : group || 'Ungrouped';
+                  const isNamed = Boolean(group);
+                  return (
+                    <View
+                      key={group ?? '__all_groups__'}
+                      style={[
+                        styles.groupMenuItem,
+                        selected && styles.groupMenuItemActive,
+                      ]}
+                    >
+                      <Pressable
+                        style={styles.groupMenuItemLeft}
+                        onPress={() => {
+                          setSelectedGroup(group);
+                          setGroupDropdownOpen(false);
+                        }}
                       >
-                        {label}
-                      </Text>
+                        <Folder
+                          size={14}
+                          color={selected ? colors.accent : colors.textMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.groupMenuItemText,
+                            selected && styles.groupMenuItemTextActive,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                      <View style={styles.groupMenuItemRight}>
+                        <Text style={styles.groupMenuCount}>{count}</Text>
+                        {isUnlocked && isNamed && group ? (
+                          <Pressable
+                            style={styles.groupMenuEditBtn}
+                            onPress={() => {
+                              setGroupDropdownOpen(false);
+                              openGroupManager(group);
+                            }}
+                            hitSlop={6}
+                          >
+                            <Pencil size={12} color={colors.textMuted} />
+                          </Pressable>
+                        ) : null}
+                        {selected ? (
+                          <Check size={14} color={colors.accent} />
+                        ) : null}
+                      </View>
                     </View>
-                    <View style={styles.groupMenuItemRight}>
-                      <Text style={styles.groupMenuCount}>{count}</Text>
-                      {selected ? (
-                        <Check size={14} color={colors.accent} />
-                      ) : null}
-                    </View>
-                  </Pressable>
-                );
-              },
-            )}
+                  );
+                },
+              )}
 
-            {isUnlocked ? (
-              <Pressable
-                style={[styles.groupMenuItem, styles.groupMenuCreateItem]}
-                onPress={() => {
-                  setGroupDropdownOpen(false);
-                  openGroupManager();
-                }}
-              >
-                <View style={styles.groupMenuItemLeft}>
-                  <FolderPlus size={14} color={colors.accent} />
-                  <Text style={styles.groupMenuCreateText}>
-                    Create or manage groups…
-                  </Text>
-                </View>
-              </Pressable>
-            ) : null}
+              {isUnlocked ? (
+                <Pressable
+                  style={[styles.groupMenuItem, styles.groupMenuCreateItem]}
+                  onPress={() => {
+                    setGroupDropdownOpen(false);
+                    openGroupManager();
+                  }}
+                >
+                  <View style={styles.groupMenuItemLeft}>
+                    <FolderPlus size={14} color={colors.accent} />
+                    <Text style={styles.groupMenuCreateText}>
+                      Create or manage groups…
+                    </Text>
+                  </View>
+                </Pressable>
+              ) : null}
+            </ScrollView>
           </View>
         ) : null}
       </View>
@@ -813,14 +796,16 @@ export const Vaultpage: React.FC = () => {
                     expanded && styles.groupSectionExpanded,
                   ]}
                 >
-                  <Pressable
+                  <View
                     style={[
                       styles.groupHeader,
                       expanded && styles.groupHeaderExpanded,
                     ]}
-                    onPress={() => toggleGroupExpanded(section.key)}
                   >
-                    <View style={styles.groupHeaderLeft}>
+                    <Pressable
+                      style={styles.groupHeaderLeft}
+                      onPress={() => toggleGroupExpanded(section.key)}
+                    >
                       {expanded ? (
                         <FolderOpen size={16} color={colors.accent} />
                       ) : (
@@ -836,16 +821,13 @@ export const Vaultpage: React.FC = () => {
                           {expanded ? '' : ' · Tap to view'}
                         </Text>
                       </View>
-                    </View>
+                    </Pressable>
 
                     <View style={styles.groupHeaderActions}>
                       {isUnlocked && isNamed ? (
                         <Pressable
                           style={styles.groupHeaderBtn}
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            openGroupManager(section.key);
-                          }}
+                          onPress={() => openGroupManager(section.key)}
                           hitSlop={6}
                         >
                           <Pencil size={12} color={colors.textMuted} />
@@ -854,24 +836,25 @@ export const Vaultpage: React.FC = () => {
                       {isUnlocked ? (
                         <Pressable
                           style={styles.groupHeaderBtn}
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            handleAddPress(section.key);
-                          }}
+                          onPress={() => handleAddPress(section.key)}
                           hitSlop={6}
                         >
                           <Plus size={13} color={colors.accent} />
                         </Pressable>
                       ) : null}
-                      <View style={styles.groupChevronWrap}>
+                      <Pressable
+                        style={styles.groupChevronWrap}
+                        onPress={() => toggleGroupExpanded(section.key)}
+                        hitSlop={6}
+                      >
                         {expanded ? (
                           <ChevronDown size={16} color={colors.accent} />
                         ) : (
                           <ChevronRight size={16} color={colors.textMuted} />
                         )}
-                      </View>
+                      </Pressable>
                     </View>
-                  </Pressable>
+                  </View>
 
                   {expanded ? (
                     <View style={styles.groupDropdownBody}>
@@ -900,6 +883,9 @@ export const Vaultpage: React.FC = () => {
           setItemModalMode('create');
         }}
         onSubmit={handleSaveItem}
+        onDelete={async (item) => {
+          await deleteItem(item.id);
+        }}
         onCopy={(text, label) => copyText(text, label)}
       />
 
@@ -1237,6 +1223,19 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     overflow: 'hidden',
   },
+  groupDropdownScroll: {
+    maxHeight: 240,
+  },
+  groupMenuEditBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: radii.sm,
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   groupMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1433,6 +1432,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceAlt,
     borderColor: colors.borderStrong,
   },
+  itemLeftPressed: {
+    opacity: 0.78,
+  },
   itemLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1483,8 +1485,8 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   actionBtn: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radii.sm,
