@@ -17,6 +17,7 @@ export interface IVaultEntry {
   url?: string;
   username?: string;
   email?: string;
+  group?: string | null;
   password: string;
   notes?: string;
   tags: string[];
@@ -45,6 +46,7 @@ const vaultEntrySchema = new Schema<IVaultEntry>(
     url: { type: String },
     username: { type: String },
     email: { type: String },
+    group: { type: String },
     password: { type: String, required: true },
     notes: { type: String },
     tags: [{ type: String }],
@@ -71,6 +73,7 @@ export function mongoDocToRecord(doc: IVaultEntry): VaultEntryRecord {
     url: doc.url,
     username: doc.username,
     email: doc.email,
+    group: doc.group ?? undefined,
     password: doc.password,
     notes: doc.notes,
     tags: doc.tags || [],
@@ -105,6 +108,7 @@ export async function upsertMongoEntry(record: VaultEntryRecord): Promise<void> 
         url: record.url,
         username: record.username,
         email: record.email,
+        group: record.group ?? null,
         password: record.password,
         notes: record.notes,
         tags: record.tags || [],

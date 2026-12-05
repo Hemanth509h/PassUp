@@ -91,6 +91,7 @@ router.get("/entries", protect, async (req, res) => {
       category: entry.category || "login",
       favorite: Boolean(entry.favorite),
       tags: entry.tags || [],
+      group: entry.group,
       createdAt: entry.createdAt,
       updatedAt: entry.updatedAt,
       locked: true,
@@ -111,6 +112,7 @@ router.post("/entries", protect, async (req, res) => {
     url,
     username,
     email,
+    group,
     password,
     notes,
     tags,
@@ -174,6 +176,8 @@ router.post("/entries", protect, async (req, res) => {
       url,
       username,
       email,
+      group:
+        typeof group === "string" && group.trim() ? group.trim() : undefined,
       password: encryptText(secret, masterKey),
       notes,
       tags: tags || [],
@@ -201,6 +205,7 @@ router.put("/entries/:id", protect, async (req, res) => {
     url,
     username,
     email,
+    group,
     password,
     notes,
     tags,
@@ -227,6 +232,11 @@ router.put("/entries/:id", protect, async (req, res) => {
     if (url !== undefined) patch.url = url;
     if (username !== undefined) patch.username = username;
     if (email !== undefined) patch.email = email;
+    if (group !== undefined) {
+      patch.group = typeof group === "string" && group.trim()
+        ? group.trim()
+        : null;
+    }
     if (notes !== undefined) patch.notes = notes;
     if (tags !== undefined) patch.tags = tags;
     if (favorite !== undefined) patch.favorite = Boolean(favorite);

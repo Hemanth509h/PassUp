@@ -15,6 +15,7 @@ export interface VaultItem {
   username?: string;
   email?: string;
   password?: string;
+  group?: string;
   url?: string;
   notes?: string;
   favorite?: boolean;
@@ -80,6 +81,7 @@ export interface CreateVaultItemInput {
   username?: string;
   email?: string;
   password?: string;
+  group?: string;
   url?: string;
   notes?: string;
   favorite?: boolean;

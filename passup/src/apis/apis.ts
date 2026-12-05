@@ -114,6 +114,7 @@ function mapEntryToVaultItem(entry: any): VaultItem {
     username: entry.locked ? undefined : entry.username,
     email: entry.locked ? undefined : entry.email,
     password: entry.locked ? undefined : entry.password,
+    group: entry.group || undefined,
     url: entry.locked ? undefined : entry.url,
     notes: entry.locked ? undefined : entry.notes,
     favorite: Boolean(entry.favorite),

@@ -7,6 +7,7 @@ import {
   ScrollView,
   Switch,
   Modal,
+  KeyboardAvoidingView,
   StyleSheet,
   Alert,
   ActivityIndicator,
@@ -955,81 +956,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         animationType="fade"
         onRequestClose={closeKeyModal}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modal}>
-            <Text style={styles.modalTitle}>Change Master Key</Text>
-            <Text style={styles.modalDescription}>
-              All credentials will be decrypted and re-encrypted with your new
-              Master Key.
-            </Text>
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior="padding">
+          <ScrollView
+            contentContainerStyle={styles.modalOverlay}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.modal}>
+              <Text style={styles.modalTitle}>Change Master Key</Text>
+              <Text style={styles.modalDescription}>
+                All credentials will be decrypted and re-encrypted with your new
+                Master Key.
+              </Text>
 
-            {keyChangeError && (
-              <View style={styles.errorBox}>
-                <AlertTriangle size={14} color="#f87171" />
-                <Text style={styles.errorText}>{keyChangeError}</Text>
-              </View>
-            )}
-
-            {keyChangeSuccess ? (
-              <View style={styles.successContainer}>
-                <Check size={25} color="#34d399" />
-                <Text style={styles.successModalText}>
-                  Master Key successfully updated!
-                </Text>
-              </View>
-            ) : (
-              <>
-                <TextInput
-                  value={currentKeyInput}
-                  onChangeText={setCurrentKeyInput}
-                  placeholder="Current Master Key"
-                  placeholderTextColor="#64748b"
-                  secureTextEntry
-                  style={styles.input}
-                />
-
-                <TextInput
-                  value={newKeyInput}
-                  onChangeText={setNewKeyInput}
-                  placeholder="New Master Key (min 8 chars)"
-                  placeholderTextColor="#64748b"
-                  secureTextEntry
-                  style={styles.input}
-                />
-
-                <TextInput
-                  value={confirmNewKeyInput}
-                  onChangeText={setConfirmNewKeyInput}
-                  placeholder="Confirm New Master Key"
-                  placeholderTextColor="#64748b"
-                  secureTextEntry
-                  style={styles.input}
-                />
-
-                <View style={styles.modalButtons}>
-                  <Pressable
-                    onPress={closeKeyModal}
-                    style={styles.cancelButton}
-                  >
-                    <Text style={styles.cancelText}>Cancel</Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={handleSubmitKeyChange}
-                    disabled={isChangingKey}
-                    style={styles.updateButton}
-                  >
-                    {isChangingKey ? (
-                      <ActivityIndicator color="#ffffff" />
-                    ) : (
-                      <Text style={styles.updateText}>Update Key</Text>
-                    )}
-                  </Pressable>
+              {keyChangeError && (
+                <View style={styles.errorBox}>
+                  <AlertTriangle size={14} color="#f87171" />
+                  <Text style={styles.errorText}>{keyChangeError}</Text>
                 </View>
-              </>
-            )}
-          </View>
-        </View>
+              )}
+
+              {keyChangeSuccess ? (
+                <View style={styles.successContainer}>
+                  <Check size={25} color="#34d399" />
+                  <Text style={styles.successModalText}>
+                    Master Key successfully updated!
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  <TextInput
+                    value={currentKeyInput}
+                    onChangeText={setCurrentKeyInput}
+                    placeholder="Current Master Key"
+                    placeholderTextColor="#64748b"
+                    secureTextEntry
+                    style={styles.input}
+                  />
+
+                  <TextInput
+                    value={newKeyInput}
+                    onChangeText={setNewKeyInput}
+                    placeholder="New Master Key (min 8 chars)"
+                    placeholderTextColor="#64748b"
+                    secureTextEntry
+                    style={styles.input}
+                  />
+
+                  <TextInput
+                    value={confirmNewKeyInput}
+                    onChangeText={setConfirmNewKeyInput}
+                    placeholder="Confirm New Master Key"
+                    placeholderTextColor="#64748b"
+                    secureTextEntry
+                    style={styles.input}
+                  />
+
+                  <View style={styles.modalButtons}>
+                    <Pressable
+                      onPress={closeKeyModal}
+                      style={styles.cancelButton}
+                    >
+                      <Text style={styles.cancelText}>Cancel</Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={handleSubmitKeyChange}
+                      disabled={isChangingKey}
+                      style={styles.updateButton}
+                    >
+                      {isChangingKey ? (
+                        <ActivityIndicator color="#ffffff" />
+                      ) : (
+                        <Text style={styles.updateText}>Update Key</Text>
+                      )}
+                    </Pressable>
+                  </View>
+                </>
+              )}
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* ================================== */}
@@ -1041,7 +1048,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         animationType="fade"
         onRequestClose={() => setShow2FAModal(false)}
       >
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalBackdrop, styles.modalOverlay]}>
           <View style={styles.modal}>
             <Text style={styles.modalTitle}>Your 2FA Recovery Kit</Text>
             <Text style={styles.modalDescription}>
@@ -1113,63 +1120,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         animationType="fade"
         onRequestClose={() => setShowRecoveryReset(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modal}>
-            <Text style={styles.modalTitle}>Recover Master Key</Text>
-            <Text style={styles.modalDescription}>
-              Enter your 12-word recovery phrase and a new Master Key. Existing
-              vault items will be wiped because they cannot be decrypted without
-              the old key.
-            </Text>
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior="padding">
+          <ScrollView
+            contentContainerStyle={styles.modalOverlay}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.modal}>
+              <Text style={styles.modalTitle}>Recover Master Key</Text>
+              <Text style={styles.modalDescription}>
+                Enter your 12-word recovery phrase and a new Master Key. Existing
+                vault items will be wiped because they cannot be decrypted without
+                the old key.
+              </Text>
 
-            {recoveryError ? (
-              <View style={styles.errorBox}>
-                <AlertTriangle size={14} color="#f87171" />
-                <Text style={styles.errorText}>{recoveryError}</Text>
+              {recoveryError ? (
+                <View style={styles.errorBox}>
+                  <AlertTriangle size={14} color="#f87171" />
+                  <Text style={styles.errorText}>{recoveryError}</Text>
+                </View>
+              ) : null}
+
+              <TextInput
+                value={recoverySeedInput}
+                onChangeText={setRecoverySeedInput}
+                placeholder="twelve word recovery phrase"
+                placeholderTextColor="#64748b"
+                autoCapitalize="none"
+                autoCorrect={false}
+                multiline
+                style={[styles.input, { height: 80, textAlignVertical: "top" }]}
+              />
+
+              <TextInput
+                value={recoveryNewKey}
+                onChangeText={setRecoveryNewKey}
+                placeholder="New Master Key (min 8 chars)"
+                placeholderTextColor="#64748b"
+                secureTextEntry
+                style={styles.input}
+              />
+
+              <View style={styles.modalButtons}>
+                <Pressable
+                  onPress={() => setShowRecoveryReset(false)}
+                  style={styles.cancelButton}
+                >
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleRecoveryReset}
+                  disabled={isRecovering}
+                  style={styles.updateButton}
+                >
+                  {isRecovering ? (
+                    <ActivityIndicator color="#ffffff" />
+                  ) : (
+                    <Text style={styles.updateText}>Reset Key</Text>
+                  )}
+                </Pressable>
               </View>
-            ) : null}
-
-            <TextInput
-              value={recoverySeedInput}
-              onChangeText={setRecoverySeedInput}
-              placeholder="twelve word recovery phrase"
-              placeholderTextColor="#64748b"
-              autoCapitalize="none"
-              autoCorrect={false}
-              multiline
-              style={[styles.input, { height: 80, textAlignVertical: "top" }]}
-            />
-
-            <TextInput
-              value={recoveryNewKey}
-              onChangeText={setRecoveryNewKey}
-              placeholder="New Master Key (min 8 chars)"
-              placeholderTextColor="#64748b"
-              secureTextEntry
-              style={styles.input}
-            />
-
-            <View style={styles.modalButtons}>
-              <Pressable
-                onPress={() => setShowRecoveryReset(false)}
-                style={styles.cancelButton}
-              >
-                <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleRecoveryReset}
-                disabled={isRecovering}
-                style={styles.updateButton}
-              >
-                {isRecovering ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={styles.updateText}>Reset Key</Text>
-                )}
-              </Pressable>
             </View>
-          </View>
-        </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* CHANGE EMAIL MODAL */}
@@ -1179,61 +1192,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         animationType="fade"
         onRequestClose={() => setShowEmailModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modal}>
-            <Text style={styles.modalTitle}>Change Email</Text>
-            <Text style={styles.modalDescription}>
-              Enter a new email and confirm with your account password.
-            </Text>
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior="padding">
+          <ScrollView
+            contentContainerStyle={styles.modalOverlay}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.modal}>
+              <Text style={styles.modalTitle}>Change Email</Text>
+              <Text style={styles.modalDescription}>
+                Enter a new email and confirm with your account password.
+              </Text>
 
-            {emailError ? (
-              <View style={styles.errorBox}>
-                <AlertTriangle size={14} color="#f87171" />
-                <Text style={styles.errorText}>{emailError}</Text>
+              {emailError ? (
+                <View style={styles.errorBox}>
+                  <AlertTriangle size={14} color="#f87171" />
+                  <Text style={styles.errorText}>{emailError}</Text>
+                </View>
+              ) : null}
+
+              <TextInput
+                value={newEmailInput}
+                onChangeText={setNewEmailInput}
+                placeholder="New email address"
+                placeholderTextColor="#64748b"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                style={styles.input}
+              />
+
+              <TextInput
+                value={emailPasswordInput}
+                onChangeText={setEmailPasswordInput}
+                placeholder="Current account password"
+                placeholderTextColor="#64748b"
+                secureTextEntry
+                style={styles.input}
+              />
+
+              <View style={styles.modalButtons}>
+                <Pressable
+                  onPress={() => setShowEmailModal(false)}
+                  style={styles.cancelButton}
+                >
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleChangeEmail}
+                  disabled={isChangingEmail}
+                  style={styles.updateButton}
+                >
+                  {isChangingEmail ? (
+                    <ActivityIndicator color="#ffffff" />
+                  ) : (
+                    <Text style={styles.updateText}>Update Email</Text>
+                  )}
+                </Pressable>
               </View>
-            ) : null}
-
-            <TextInput
-              value={newEmailInput}
-              onChangeText={setNewEmailInput}
-              placeholder="New email address"
-              placeholderTextColor="#64748b"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              style={styles.input}
-            />
-
-            <TextInput
-              value={emailPasswordInput}
-              onChangeText={setEmailPasswordInput}
-              placeholder="Current account password"
-              placeholderTextColor="#64748b"
-              secureTextEntry
-              style={styles.input}
-            />
-
-            <View style={styles.modalButtons}>
-              <Pressable
-                onPress={() => setShowEmailModal(false)}
-                style={styles.cancelButton}
-              >
-                <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleChangeEmail}
-                disabled={isChangingEmail}
-                style={styles.updateButton}
-              >
-                {isChangingEmail ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={styles.updateText}>Update Email</Text>
-                )}
-              </Pressable>
             </View>
-          </View>
-        </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -1677,9 +1696,13 @@ const styles = StyleSheet.create({
   // ----------------------------------
   // Modal
   // ----------------------------------
-  modalOverlay: {
+  modalBackdrop: {
     flex: 1,
     backgroundColor: "rgba(2,6,18,0.88)",
+  },
+
+  modalOverlay: {
+    flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
     padding: 18,

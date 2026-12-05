@@ -46,6 +46,13 @@ export function getVaultDb(): DatabaseSync {
       ON vault_entries(user_id);
   `);
 
+  const columns = db
+    .prepare("PRAGMA table_info(vault_entries)")
+    .all() as { name: string }[];
+  if (!columns.some((column) => column.name === "item_group")) {
+    db.exec("ALTER TABLE vault_entries ADD COLUMN item_group TEXT");
+  }
+
   console.log(`SQLite vault store ready at ${dbPath}`);
   return db;
 }

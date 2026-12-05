@@ -13,6 +13,7 @@ export interface VaultEntryRecord {
   url?: string;
   username?: string;
   email?: string;
+  group?: string;
   /** AES-256-GCM ciphertext — never plaintext */
   password: string;
   notes?: string;
@@ -33,6 +34,7 @@ export interface CreateVaultEntryInput {
   url?: string;
   username?: string;
   email?: string;
+  group?: string;
   password: string;
   notes?: string;
   tags?: string[];
@@ -50,6 +52,7 @@ type VaultRow = {
   url: string | null;
   username: string | null;
   email: string | null;
+  item_group: string | null;
   password: string;
   notes: string | null;
   tags: string;
@@ -78,6 +81,7 @@ function rowToRecord(row: VaultRow): VaultEntryRecord {
     url: row.url ?? undefined,
     username: row.username ?? undefined,
     email: row.email ?? undefined,
+    group: row.item_group ?? undefined,
     password: row.password,
     notes: row.notes ?? undefined,
     tags,
@@ -125,11 +129,11 @@ export const VaultStore = {
       .prepare(
         `INSERT INTO vault_entries (
           id, user_id, entry_id, title, category, url, username, email,
-          password, notes, tags, strength, favorite, card_details,
+          password, notes, tags, strength, favorite, card_details, item_group,
           created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?,
           ?, ?
         )`,
       )
@@ -148,6 +152,7 @@ export const VaultStore = {
         input.strength ?? null,
         input.favorite ? 1 : 0,
         input.cardDetails ?? null,
+        input.group ?? null,
         now,
         now,
       );
@@ -161,11 +166,11 @@ export const VaultStore = {
       .prepare(
         `INSERT INTO vault_entries (
           id, user_id, entry_id, title, category, url, username, email,
-          password, notes, tags, strength, favorite, card_details,
+          password, notes, tags, strength, favorite, card_details, item_group,
           created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?,
           ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
@@ -182,6 +187,7 @@ export const VaultStore = {
           strength = excluded.strength,
           favorite = excluded.favorite,
           card_details = excluded.card_details,
+          item_group = excluded.item_group,
           created_at = excluded.created_at,
           updated_at = excluded.updated_at`,
       )
@@ -200,6 +206,7 @@ export const VaultStore = {
         record.strength ?? null,
         record.favorite ? 1 : 0,
         record.cardDetails ?? null,
+        record.group ?? null,
         record.createdAt,
         record.updatedAt,
       );
@@ -212,9 +219,9 @@ export const VaultStore = {
     const insert = db.prepare(
       `INSERT INTO vault_entries (
         id, user_id, entry_id, title, category, url, username, email,
-        password, notes, tags, strength, favorite, card_details,
+        password, notes, tags, strength, favorite, card_details, item_group,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     // entry_id is UNIQUE — keep only the first copy of any duplicated entryID
@@ -245,6 +252,7 @@ export const VaultStore = {
           record.strength ?? null,
           record.favorite ? 1 : 0,
           record.cardDetails ?? null,
+          record.group ?? null,
           record.createdAt,
           record.updatedAt,
         );
@@ -267,6 +275,7 @@ export const VaultStore = {
       url: string | null;
       username: string | null;
       email: string | null;
+      group: string | null;
       password: string;
       notes: string | null;
       tags: string[];
@@ -285,6 +294,7 @@ export const VaultStore = {
       username:
         patch.username !== undefined ? patch.username : (existing.username ?? null),
       email: patch.email !== undefined ? patch.email : (existing.email ?? null),
+      group: patch.group !== undefined ? patch.group : (existing.group ?? null),
       password: patch.password ?? existing.password,
       notes: patch.notes !== undefined ? patch.notes : (existing.notes ?? null),
       tags: patch.tags ?? existing.tags,
@@ -307,6 +317,7 @@ export const VaultStore = {
           url = ?,
           username = ?,
           email = ?,
+          item_group = ?,
           password = ?,
           notes = ?,
           tags = ?,
@@ -322,6 +333,7 @@ export const VaultStore = {
         next.url,
         next.username,
         next.email,
+        next.group,
         next.password,
         next.notes,
         JSON.stringify(next.tags),

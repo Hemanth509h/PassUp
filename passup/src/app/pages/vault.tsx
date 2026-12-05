@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,9 @@ import {
   CreditCard,
   FileText,
   Key,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Star,
   Copy,
   Check,
@@ -29,8 +32,11 @@ import {
   Pencil,
   X,
   ChevronRight,
+  ChevronDown,
+  Layers,
 } from 'lucide-react-native';
 
+import { GroupManagerModal } from '../../components/GroupManagerModal';
 import { MasterKeyModal } from '../../components/MasterKeyModal';
 import { VaultItemModal } from '../../components/VaultItemModal';
 import { useVault } from '../../context/VaultContext';
@@ -41,6 +47,7 @@ export const Vaultpage: React.FC = () => {
   const insets = useSafeAreaInsets();
   const {
     items,
+    groups,
     isUnlocked,
     isLoading,
     hasMasterKey,
@@ -55,6 +62,9 @@ export const Vaultpage: React.FC = () => {
     updateItem,
     deleteItem,
     toggleFavorite,
+    assignGroup,
+    renameGroup,
+    removeGroup,
     copyText,
   } = useVault();
 
@@ -62,9 +72,21 @@ export const Vaultpage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<
     'all' | ItemCategory | 'favorites'
   >('all');
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [groupByFolder, setGroupByFolder] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showUnlockModal, setShowUnlockModal] = useState(false);
   const [showItemModal, setShowItemModal] = useState(false);
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [managingGroup, setManagingGroup] = useState<string | undefined>(
+    undefined,
+  );
+  const [defaultGroupForCreate, setDefaultGroupForCreate] = useState<
+    string | undefined
+  >(undefined);
   const [editingItem, setEditingItem] = useState<VaultItem | null>(null);
   const [itemModalMode, setItemModalMode] = useState<'view' | 'edit' | 'create'>(
     'create',
@@ -86,6 +108,25 @@ export const Vaultpage: React.FC = () => {
     { id: 'favorites', label: 'Starred', icon: Star },
   ];
 
+  const hasUngroupedItems = items.some((item) => !item.group?.trim());
+
+  useEffect(() => {
+    if (selectedGroup && !groups.includes(selectedGroup)) {
+      setSelectedGroup(null);
+    }
+  }, [groups, selectedGroup]);
+
+  const groupCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let ungrouped = 0;
+    for (const item of items) {
+      const g = item.group?.trim();
+      if (g) counts.set(g, (counts.get(g) ?? 0) + 1);
+      else ungrouped += 1;
+    }
+    return { counts, ungrouped };
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       if (selectedCategory === 'favorites') {
@@ -93,9 +134,14 @@ export const Vaultpage: React.FC = () => {
       } else if (selectedCategory !== 'all') {
         if (item.category !== selectedCategory) return false;
       }
+      if (selectedGroup !== null) {
+        const group = item.group?.trim() || '';
+        if (group !== selectedGroup) return false;
+      }
       if (!searchQuery.trim()) return true;
       const q = searchQuery.trim().toLowerCase();
       if (item.title?.toLowerCase().includes(q)) return true;
+      if (item.group?.toLowerCase().includes(q)) return true;
       if (!isUnlocked) return false;
       return (
         item.username?.toLowerCase().includes(q) ||
@@ -104,7 +150,36 @@ export const Vaultpage: React.FC = () => {
         item.notes?.toLowerCase().includes(q)
       );
     });
-  }, [items, selectedCategory, searchQuery, isUnlocked]);
+  }, [items, selectedCategory, selectedGroup, searchQuery, isUnlocked]);
+
+  const groupedSections = useMemo(() => {
+    const buckets = new Map<string, VaultItem[]>();
+    for (const item of filteredItems) {
+      const key = item.group?.trim() || '';
+      const list = buckets.get(key) || [];
+      list.push(item);
+      buckets.set(key, list);
+    }
+    const namedKeys = [...buckets.keys()]
+      .filter((k) => k !== '')
+      .sort((a, b) => a.localeCompare(b));
+    const sections = namedKeys.map((key) => ({
+      key,
+      label: key,
+      items: buckets.get(key)!,
+    }));
+    if (buckets.has('')) {
+      sections.push({
+        key: '',
+        label: 'Ungrouped',
+        items: buckets.get('')!,
+      });
+    }
+    return sections;
+  }, [filteredItems]);
+
+  const showGroupedSections =
+    groupByFolder && groups.length > 0 && selectedGroup === null;
 
   const requireUnlock = () => setShowUnlockModal(true);
 
@@ -128,14 +203,37 @@ export const Vaultpage: React.FC = () => {
     else await createItem(input);
   };
 
-  const handleAddPress = () => {
+  const handleAddPress = (presetGroup?: string) => {
     if (!isUnlocked) {
       requireUnlock();
       return;
     }
     setEditingItem(null);
+    setDefaultGroupForCreate(
+      presetGroup !== undefined
+        ? presetGroup || undefined
+        : selectedGroup || undefined,
+    );
     setItemModalMode('create');
     setShowItemModal(true);
+  };
+
+  const openGroupManager = (targetGroup?: string) => {
+    if (!isUnlocked) {
+      requireUnlock();
+      return;
+    }
+    setManagingGroup(targetGroup);
+    setShowGroupModal(true);
+  };
+
+  const toggleGroupCollapsed = (groupKey: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
   };
 
   const openItemView = (item: VaultItem) => {
@@ -178,6 +276,189 @@ export const Vaultpage: React.FC = () => {
     const s = (seconds % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
   };
+
+  const renderVaultCard = (item: VaultItem, showGroupLabel: boolean) =>
+    isUnlocked ? (
+      <Pressable
+        key={item.id}
+        style={({ pressed }) => [
+          styles.itemCard,
+          pressed && styles.itemCardPressed,
+        ]}
+        onPress={() => openItemView(item)}
+      >
+        <View style={styles.itemLeft}>
+          <View style={styles.categoryIcon}>
+            {getCategoryIcon(item.category)}
+          </View>
+          <View style={styles.itemTextContainer}>
+            <View style={styles.itemTitleRow}>
+              <Text style={styles.itemTitle} numberOfLines={1}>
+                {item.title}
+              </Text>
+              {item.favorite ? (
+                <Star
+                  size={13}
+                  color={colors.warning}
+                  fill={colors.warning}
+                />
+              ) : null}
+            </View>
+            <Text style={styles.itemSubtitle} numberOfLines={1}>
+              {getItemSubtitle(item)}
+            </Text>
+            {showGroupLabel && item.group ? (
+              <Text style={styles.groupLabel} numberOfLines={1}>
+                {item.group}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.itemActions}>
+          <Pressable
+            style={styles.actionBtn}
+            onPress={(e) => {
+              e.stopPropagation();
+              toggleFavorite(item.id).catch((err) =>
+                Alert.alert('Error', err?.message || 'Failed'),
+              );
+            }}
+          >
+            <Star
+              size={14}
+              color={item.favorite ? colors.warning : colors.textDim}
+              fill={item.favorite ? colors.warning : 'transparent'}
+            />
+          </Pressable>
+
+          {(item.username || item.email) && (
+            <Pressable
+              style={styles.actionBtn}
+              onPress={(e) => {
+                e.stopPropagation();
+                handleCopy(
+                  item.username || item.email || '',
+                  'Username',
+                  `user-${item.id}`,
+                );
+              }}
+            >
+              {copiedId === `user-${item.id}` ? (
+                <Check size={14} color={colors.success} />
+              ) : (
+                <Text style={styles.userBtnText}>User</Text>
+              )}
+            </Pressable>
+          )}
+
+          {(item.password || item.cardDetails?.cardNumber) && (
+            <Pressable
+              style={[styles.actionBtn, styles.copyBtn]}
+              onPress={(e) => {
+                e.stopPropagation();
+                handleCopy(
+                  item.password || item.cardDetails?.cardNumber || '',
+                  item.category === 'card' ? 'Card Number' : 'Password',
+                  `pwd-${item.id}`,
+                );
+              }}
+            >
+              {copiedId === `pwd-${item.id}` ? (
+                <Check size={14} color={colors.success} />
+              ) : (
+                <Copy size={14} color={colors.accent} />
+              )}
+            </Pressable>
+          )}
+
+          <Pressable
+            style={styles.actionBtn}
+            onPress={(e) => {
+              e.stopPropagation();
+              openItemEdit(item);
+            }}
+          >
+            <Pencil size={14} color={colors.textMuted} />
+          </Pressable>
+
+          <Pressable
+            style={[styles.actionBtn, styles.deleteBtn]}
+            onPress={(e) => {
+              e.stopPropagation();
+              Alert.alert(
+                'Delete Item',
+                `Delete "${item.title}" permanently?`,
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Delete',
+                    style: 'destructive',
+                    onPress: () =>
+                      deleteItem(item.id).catch((err) =>
+                        Alert.alert('Error', err?.message || 'Failed to delete'),
+                      ),
+                  },
+                ],
+              );
+            }}
+          >
+            <Trash2 size={14} color={colors.danger} />
+          </Pressable>
+        </View>
+      </Pressable>
+    ) : (
+      <Pressable
+        key={item.id}
+        style={({ pressed }) => [
+          styles.lockedItemCard,
+          pressed && styles.itemCardPressed,
+        ]}
+        onPress={requireUnlock}
+      >
+        <View style={styles.itemLeft}>
+          <View style={styles.categoryIcon}>
+            {getCategoryIcon(item.category)}
+          </View>
+          <View style={styles.itemTextContainer}>
+            <View style={styles.itemTitleRow}>
+              <Text style={styles.itemTitle} numberOfLines={1}>
+                {item.title}
+              </Text>
+              {item.favorite ? (
+                <Star
+                  size={13}
+                  color={colors.warning}
+                  fill={colors.warning}
+                />
+              ) : null}
+            </View>
+            <Text style={styles.lockedSubtitle} numberOfLines={1}>
+              •••••••• (Encrypted)
+            </Text>
+            {showGroupLabel && item.group ? (
+              <Text style={styles.groupLabel} numberOfLines={1}>
+                {item.group}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={styles.lockedItemActions}>
+          <Pressable
+            style={styles.rowUnlockBtn}
+            onPress={(e) => {
+              e.stopPropagation();
+              requireUnlock();
+            }}
+          >
+            <Lock size={12} color={colors.accent} />
+            <Text style={styles.rowUnlockText}>Unlock</Text>
+          </Pressable>
+          <ChevronRight size={16} color={colors.textDim} />
+        </View>
+      </Pressable>
+    );
 
   return (
     <View style={[styles.container, { paddingTop: topPad }]}>
@@ -235,7 +516,10 @@ export const Vaultpage: React.FC = () => {
                 <Pressable style={styles.iconBtn} onPress={lock}>
                   <Lock size={16} color={colors.textSecondary} />
                 </Pressable>
-                <Pressable style={styles.primaryBtn} onPress={handleAddPress}>
+                <Pressable
+                  style={styles.primaryBtn}
+                  onPress={() => handleAddPress()}
+                >
                   <Plus size={15} color={colors.text} />
                   <Text style={styles.primaryBtnText}>Add</Text>
                 </Pressable>
@@ -321,6 +605,92 @@ export const Vaultpage: React.FC = () => {
             );
           })}
         </ScrollView>
+
+        {groups.length > 0 || (isUnlocked && items.length > 0) ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.categoryScroll}
+          >
+            {isUnlocked ? (
+              <Pressable
+                style={styles.manageGroupsBtn}
+                onPress={() => openGroupManager()}
+              >
+                <FolderPlus size={13} color={colors.accent} />
+                <Text style={styles.manageGroupsText}>
+                  {groups.length > 0 ? 'Groups' : 'Group passwords'}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {groups.length > 0 && selectedGroup === null ? (
+              <Pressable
+                style={[
+                  styles.categoryButton,
+                  groupByFolder && styles.viewToggleActive,
+                ]}
+                onPress={() => setGroupByFolder((v) => !v)}
+              >
+                <Layers
+                  size={13}
+                  color={groupByFolder ? colors.accent : colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.categoryText,
+                    groupByFolder && styles.viewToggleText,
+                  ]}
+                >
+                  {groupByFolder ? 'Grouped' : 'List'}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            {groups.length > 0
+              ? [null, ...groups, ...(hasUngroupedItems ? [''] : [])].map(
+                  (group) => {
+                    const selected = selectedGroup === group;
+                    const count =
+                      group === null
+                        ? items.length
+                        : group === ''
+                          ? groupCounts.ungrouped
+                          : (groupCounts.counts.get(group) ?? 0);
+                    const label =
+                      group === null
+                        ? `All (${count})`
+                        : group
+                          ? `${group} (${count})`
+                          : `Ungrouped (${count})`;
+                    return (
+                      <Pressable
+                        key={group ?? 'all-groups'}
+                        style={[
+                          styles.categoryButton,
+                          selected && styles.categoryButtonActive,
+                        ]}
+                        onPress={() => setSelectedGroup(group)}
+                      >
+                        <Folder
+                          size={13}
+                          color={selected ? colors.text : colors.textMuted}
+                        />
+                        <Text
+                          style={[
+                            styles.categoryText,
+                            selected && styles.categoryTextActive,
+                          ]}
+                        >
+                          {label}
+                        </Text>
+                      </Pressable>
+                    );
+                  },
+                )
+              : null}
+          </ScrollView>
+        ) : null}
       </View>
 
       {isLoading ? (
@@ -363,7 +733,10 @@ export const Vaultpage: React.FC = () => {
                   <Text style={styles.unlockCtaText}>Create Master Key</Text>
                 </Pressable>
               ) : isUnlocked ? (
-                <Pressable style={styles.emptySecondary} onPress={handleAddPress}>
+                <Pressable
+                  style={styles.emptySecondary}
+                  onPress={() => handleAddPress()}
+                >
                   <Text style={styles.emptySecondaryText}>+ Create New Item</Text>
                 </Pressable>
               ) : (
@@ -373,185 +746,76 @@ export const Vaultpage: React.FC = () => {
                 </Pressable>
               )}
             </View>
+          ) : showGroupedSections ? (
+            groupedSections.map((section) => {
+              const collapsed = collapsedGroups.has(section.key);
+              const isNamed = section.key !== '';
+              return (
+                <View
+                  key={section.key || '__ungrouped__'}
+                  style={styles.groupSection}
+                >
+                  <Pressable
+                    style={styles.groupHeader}
+                    onPress={() => toggleGroupCollapsed(section.key)}
+                  >
+                    <View style={styles.groupHeaderLeft}>
+                      {collapsed ? (
+                        <ChevronRight size={15} color={colors.textMuted} />
+                      ) : (
+                        <ChevronDown size={15} color={colors.accent} />
+                      )}
+                      {collapsed ? (
+                        <Folder size={15} color={colors.textMuted} />
+                      ) : (
+                        <FolderOpen size={15} color={colors.accent} />
+                      )}
+                      <Text style={styles.groupHeaderTitle} numberOfLines={1}>
+                        {section.label}
+                      </Text>
+                      <View style={styles.groupCountBadge}>
+                        <Text style={styles.groupCountText}>
+                          {section.items.length}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {isUnlocked ? (
+                      <View style={styles.groupHeaderActions}>
+                        {isNamed ? (
+                          <Pressable
+                            style={styles.groupHeaderBtn}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              openGroupManager(section.key);
+                            }}
+                            hitSlop={6}
+                          >
+                            <Pencil size={12} color={colors.textMuted} />
+                          </Pressable>
+                        ) : null}
+                        <Pressable
+                          style={styles.groupHeaderBtn}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            handleAddPress(section.key);
+                          }}
+                          hitSlop={6}
+                        >
+                          <Plus size={13} color={colors.accent} />
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </Pressable>
+
+                  {!collapsed
+                    ? section.items.map((item) => renderVaultCard(item, false))
+                    : null}
+                </View>
+              );
+            })
           ) : (
-            filteredItems.map((item) =>
-              isUnlocked ? (
-                <Pressable
-                  key={item.id}
-                  style={({ pressed }) => [
-                    styles.itemCard,
-                    pressed && styles.itemCardPressed,
-                  ]}
-                  onPress={() => openItemView(item)}
-                >
-                  <View style={styles.itemLeft}>
-                    <View style={styles.categoryIcon}>
-                      {getCategoryIcon(item.category)}
-                    </View>
-                    <View style={styles.itemTextContainer}>
-                      <View style={styles.itemTitleRow}>
-                        <Text style={styles.itemTitle} numberOfLines={1}>
-                          {item.title}
-                        </Text>
-                        {item.favorite ? (
-                          <Star
-                            size={13}
-                            color={colors.warning}
-                            fill={colors.warning}
-                          />
-                        ) : null}
-                      </View>
-                      <Text style={styles.itemSubtitle} numberOfLines={1}>
-                        {getItemSubtitle(item)}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.itemActions}>
-                    <Pressable
-                      style={styles.actionBtn}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        toggleFavorite(item.id).catch((err) =>
-                          Alert.alert('Error', err?.message || 'Failed'),
-                        );
-                      }}
-                    >
-                      <Star
-                        size={14}
-                        color={item.favorite ? colors.warning : colors.textDim}
-                        fill={item.favorite ? colors.warning : 'transparent'}
-                      />
-                    </Pressable>
-
-                    {(item.username || item.email) && (
-                      <Pressable
-                        style={styles.actionBtn}
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          handleCopy(
-                            item.username || item.email || '',
-                            'Username',
-                            `user-${item.id}`,
-                          );
-                        }}
-                      >
-                        {copiedId === `user-${item.id}` ? (
-                          <Check size={14} color={colors.success} />
-                        ) : (
-                          <Text style={styles.userBtnText}>User</Text>
-                        )}
-                      </Pressable>
-                    )}
-
-                    {(item.password || item.cardDetails?.cardNumber) && (
-                      <Pressable
-                        style={[styles.actionBtn, styles.copyBtn]}
-                        onPress={(e) => {
-                          e.stopPropagation();
-                          handleCopy(
-                            item.password || item.cardDetails?.cardNumber || '',
-                            item.category === 'card'
-                              ? 'Card Number'
-                              : 'Password',
-                            `pwd-${item.id}`,
-                          );
-                        }}
-                      >
-                        {copiedId === `pwd-${item.id}` ? (
-                          <Check size={14} color={colors.success} />
-                        ) : (
-                          <Copy size={14} color={colors.accent} />
-                        )}
-                      </Pressable>
-                    )}
-
-                    <Pressable
-                      style={styles.actionBtn}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        openItemEdit(item);
-                      }}
-                    >
-                      <Pencil size={14} color={colors.textMuted} />
-                    </Pressable>
-
-                    <Pressable
-                      style={[styles.actionBtn, styles.deleteBtn]}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        Alert.alert(
-                          'Delete Item',
-                          `Delete "${item.title}" permanently?`,
-                          [
-                            { text: 'Cancel', style: 'cancel' },
-                            {
-                              text: 'Delete',
-                              style: 'destructive',
-                              onPress: () =>
-                                deleteItem(item.id).catch((err) =>
-                                  Alert.alert(
-                                    'Error',
-                                    err?.message || 'Failed to delete',
-                                  ),
-                                ),
-                            },
-                          ],
-                        );
-                      }}
-                    >
-                      <Trash2 size={14} color={colors.danger} />
-                    </Pressable>
-                  </View>
-                </Pressable>
-              ) : (
-                <Pressable
-                  key={item.id}
-                  style={({ pressed }) => [
-                    styles.lockedItemCard,
-                    pressed && styles.itemCardPressed,
-                  ]}
-                  onPress={requireUnlock}
-                >
-                  <View style={styles.itemLeft}>
-                    <View style={styles.categoryIcon}>
-                      {getCategoryIcon(item.category)}
-                    </View>
-                    <View style={styles.itemTextContainer}>
-                      <View style={styles.itemTitleRow}>
-                        <Text style={styles.itemTitle} numberOfLines={1}>
-                          {item.title}
-                        </Text>
-                        {item.favorite ? (
-                          <Star
-                            size={13}
-                            color={colors.warning}
-                            fill={colors.warning}
-                          />
-                        ) : null}
-                      </View>
-                      <Text style={styles.lockedSubtitle} numberOfLines={1}>
-                        •••••••• (Encrypted)
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.lockedItemActions}>
-                    <Pressable
-                      style={styles.rowUnlockBtn}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        requireUnlock();
-                      }}
-                    >
-                      <Lock size={12} color={colors.accent} />
-                      <Text style={styles.rowUnlockText}>Unlock</Text>
-                    </Pressable>
-                    <ChevronRight size={16} color={colors.textDim} />
-                  </View>
-                </Pressable>
-              ),
-            )
+            filteredItems.map((item) => renderVaultCard(item, true))
           )}
         </ScrollView>
       )}
@@ -560,13 +824,30 @@ export const Vaultpage: React.FC = () => {
         visible={showItemModal}
         mode={itemModalMode}
         initialItem={editingItem}
+        existingGroups={groups}
+        defaultGroup={defaultGroupForCreate}
         onClose={() => {
           setShowItemModal(false);
           setEditingItem(null);
+          setDefaultGroupForCreate(undefined);
           setItemModalMode('create');
         }}
         onSubmit={handleSaveItem}
         onCopy={(text, label) => copyText(text, label)}
+      />
+
+      <GroupManagerModal
+        visible={showGroupModal}
+        items={items}
+        groups={groups}
+        initialGroup={managingGroup}
+        onClose={() => {
+          setShowGroupModal(false);
+          setManagingGroup(undefined);
+        }}
+        onAssignGroup={assignGroup}
+        onRenameGroup={renameGroup}
+        onRemoveGroup={removeGroup}
       />
 
       <MasterKeyModal
@@ -839,6 +1120,86 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontWeight: '700',
   },
+  manageGroupsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: 'rgba(125,211,252,0.32)',
+  },
+  manageGroupsText: {
+    color: colors.accent,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  viewToggleActive: {
+    backgroundColor: colors.surfaceAlt,
+    borderColor: colors.borderStrong,
+  },
+  viewToggleText: {
+    color: colors.accent,
+    fontWeight: '700',
+  },
+  groupSection: {
+    gap: 8,
+    marginBottom: 6,
+  },
+  groupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceAlt,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  groupHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+  },
+  groupHeaderTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  groupCountBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  groupCountText: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  groupHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  groupHeaderBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radii.sm,
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   itemsScroll: {
     flex: 1,
   },
@@ -948,6 +1309,12 @@ const styles = StyleSheet.create({
   itemSubtitle: {
     color: colors.textMuted,
     fontSize: 12,
+    marginTop: 4,
+  },
+  groupLabel: {
+    color: colors.accent,
+    fontSize: 10,
+    fontWeight: '600',
     marginTop: 4,
   },
   itemActions: {

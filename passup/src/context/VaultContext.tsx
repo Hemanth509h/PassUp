@@ -39,6 +39,7 @@ const DEFAULT_PREFERENCES: VaultPreferences = {
 
 type VaultContextValue = {
   items: VaultItem[];
+  groups: string[];
   isUnlocked: boolean;
   isLoading: boolean;
   hasMasterKey: boolean | null;
@@ -64,6 +65,9 @@ type VaultContextValue = {
   ) => Promise<VaultItem>;
   deleteItem: (id: string) => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
+  assignGroup: (itemIds: string[], groupName: string) => Promise<void>;
+  renameGroup: (oldName: string, newName: string) => Promise<void>;
+  removeGroup: (groupName: string) => Promise<void>;
   copyText: (text: string, label?: string) => Promise<void>;
   changeMasterKey: (currentKey: string, newKey: string) => Promise<boolean>;
   updatePreferences: (prefs: VaultPreferences) => Promise<void>;
@@ -383,6 +387,64 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     [items, updateItem],
   );
 
+  const batchUpdateItemGroup = useCallback(
+    async (targetIds: Set<string>, nextGroup: string) => {
+      if (!masterKey) throw new Error('Unlock the vault first.');
+      const normalized = nextGroup.trim();
+      const targets = items.filter(
+        (item) => targetIds.has(item.id) && (item.group?.trim() || '') !== normalized,
+      );
+      if (targets.length === 0) return;
+
+      const updatedList = await Promise.all(
+        targets.map((item) =>
+          vaultApi.updateEntry(item.id, { group: normalized }, masterKey),
+        ),
+      );
+      const updatedMap = new Map(updatedList.map((entry) => [entry.id, entry]));
+      setItems((prev) => prev.map((item) => updatedMap.get(item.id) ?? item));
+      extendAutoLock();
+    },
+    [items, masterKey, extendAutoLock],
+  );
+
+  const assignGroup = useCallback(
+    async (itemIds: string[], groupName: string) => {
+      await batchUpdateItemGroup(new Set(itemIds), groupName);
+    },
+    [batchUpdateItemGroup],
+  );
+
+  const renameGroup = useCallback(
+    async (oldName: string, newName: string) => {
+      const from = oldName.trim();
+      const to = newName.trim();
+      if (!from || !to) throw new Error('Group name cannot be empty.');
+      if (from === to) return;
+      const targetIds = new Set(
+        items
+          .filter((item) => (item.group?.trim() || '') === from)
+          .map((item) => item.id),
+      );
+      await batchUpdateItemGroup(targetIds, to);
+    },
+    [items, batchUpdateItemGroup],
+  );
+
+  const removeGroup = useCallback(
+    async (groupName: string) => {
+      const target = groupName.trim();
+      if (!target) return;
+      const targetIds = new Set(
+        items
+          .filter((item) => (item.group?.trim() || '') === target)
+          .map((item) => item.id),
+      );
+      await batchUpdateItemGroup(targetIds, '');
+    },
+    [items, batchUpdateItemGroup],
+  );
+
   const copyText = useCallback(
     async (text: string, _label?: string) => {
       await Clipboard.setStringAsync(text);
@@ -459,6 +521,18 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     biometricSupport.available &&
     biometricKeySaved;
 
+  const groups = useMemo(
+    () =>
+      [
+        ...new Set(
+          items
+            .map((item) => item.group?.trim())
+            .filter((group): group is string => Boolean(group)),
+        ),
+      ].sort((a, b) => a.localeCompare(b)),
+    [items],
+  );
+
   const securityIssues = useMemo(
     () => (isUnlocked ? analyzeSecurity(items) : []),
     [items, isUnlocked],
@@ -467,6 +541,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<VaultContextValue>(
     () => ({
       items,
+      groups,
       isUnlocked,
       isLoading,
       hasMasterKey,
@@ -488,6 +563,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       updateItem,
       deleteItem,
       toggleFavorite,
+      assignGroup,
+      renameGroup,
+      removeGroup,
       copyText,
       changeMasterKey,
       updatePreferences,
@@ -495,6 +573,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       items,
+      groups,
       isUnlocked,
       isLoading,
       hasMasterKey,
@@ -516,6 +595,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       updateItem,
       deleteItem,
       toggleFavorite,
+      assignGroup,
+      renameGroup,
+      removeGroup,
       copyText,
       changeMasterKey,
       updatePreferences,

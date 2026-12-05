@@ -9,7 +9,6 @@ import {
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import { AlertTriangle, Check, Copy, Eye, EyeOff, X } from 'lucide-react-native';
 
@@ -22,6 +21,8 @@ type Props = {
   visible: boolean;
   mode?: VaultItemModalMode;
   initialItem?: VaultItem | null;
+  existingGroups?: string[];
+  defaultGroup?: string;
   onClose: () => void;
   onSubmit: (input: CreateVaultItemInput) => Promise<void>;
   onCopy?: (text: string, label: string) => Promise<void> | void;
@@ -40,6 +41,7 @@ const emptyForm = {
   username: '',
   email: '',
   password: '',
+  group: '',
   url: '',
   notes: '',
   cardNumber: '',
@@ -52,6 +54,8 @@ export function VaultItemModal({
   visible,
   mode = 'create',
   initialItem,
+  existingGroups = [],
+  defaultGroup,
   onClose,
   onSubmit,
   onCopy,
@@ -75,6 +79,7 @@ export function VaultItemModal({
         username: initialItem.username || '',
         email: initialItem.email || '',
         password: initialItem.password || '',
+        group: initialItem.group || '',
         url: initialItem.url || '',
         notes: initialItem.notes || '',
         cardNumber: initialItem.cardDetails?.cardNumber || '',
@@ -83,10 +88,10 @@ export function VaultItemModal({
         cvv: initialItem.cardDetails?.cvv || '',
       });
     } else {
-      setForm(emptyForm);
+      setForm({ ...emptyForm, group: defaultGroup || '' });
     }
     setError(null);
-  }, [visible, initialItem, mode]);
+  }, [visible, initialItem, mode, defaultGroup]);
 
   const update = (key: keyof typeof emptyForm, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -116,6 +121,7 @@ export function VaultItemModal({
       username: form.username.trim() || undefined,
       email: form.email.trim() || undefined,
       password: form.password || undefined,
+      group: form.group.trim(),
       url: form.url.trim() || undefined,
       notes: form.notes.trim() || undefined,
       favorite: initialItem?.favorite,
@@ -206,7 +212,7 @@ export function VaultItemModal({
     >
       <KeyboardAvoidingView
         style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <View style={styles.modal}>
           <View style={styles.header}>
@@ -257,6 +263,7 @@ export function VaultItemModal({
                   copyKey: 'url',
                   copyLabel: 'URL',
                 })}
+                {renderViewField('Group', form.group)}
                 {renderViewField('Card number', form.cardNumber, {
                   secret: true,
                   copyKey: 'cardNumber',
@@ -305,6 +312,56 @@ export function VaultItemModal({
                   value={form.title}
                   onChangeText={(v) => update('title', v)}
                 />
+
+                <Text style={styles.label}>Group (optional)</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. Personal, Work"
+                  placeholderTextColor={colors.textDim}
+                  value={form.group}
+                  onChangeText={(v) => update('group', v)}
+                  maxLength={40}
+                />
+                {existingGroups.length > 0 || form.group.trim() ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.groupChipsRow}
+                  >
+                    {form.group.trim() ? (
+                      <Pressable
+                        style={styles.groupPickChip}
+                        onPress={() => update('group', '')}
+                      >
+                        <Text style={styles.groupPickText}>Clear</Text>
+                      </Pressable>
+                    ) : null}
+                    {existingGroups.map((groupName) => {
+                      const active = form.group.trim() === groupName;
+                      return (
+                        <Pressable
+                          key={groupName}
+                          style={[
+                            styles.groupPickChip,
+                            active && styles.groupPickChipActive,
+                          ]}
+                          onPress={() =>
+                            update('group', active ? '' : groupName)
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.groupPickText,
+                              active && styles.groupPickTextActive,
+                            ]}
+                          >
+                            {groupName}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
 
                 {(form.category === 'login' || form.category === 'api_key') && (
                   <>
@@ -598,6 +655,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 14,
     marginBottom: 12,
+  },
+  groupChipsRow: {
+    gap: 6,
+    marginTop: -4,
+    marginBottom: 12,
+  },
+  groupPickChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  groupPickChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  groupPickText: {
+    color: colors.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  groupPickTextActive: {
+    color: colors.text,
   },
   notesInput: {
     height: 100,

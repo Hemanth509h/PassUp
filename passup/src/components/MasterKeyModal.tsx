@@ -8,7 +8,7 @@ import {
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform,
+  ScrollView,
 } from 'react-native';
 import {
   KeyRound,
@@ -127,132 +127,141 @@ export function MasterKeyModal({
       onRequestClose={handleClose}
     >
       <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.backdrop}
+        behavior="padding"
       >
-        <View style={styles.modal}>
-          <View style={styles.header}>
-            <View style={styles.iconBadge}>
-              {isSetup ? (
-                <Shield size={22} color={colors.accent} />
+        <ScrollView
+          contentContainerStyle={styles.overlay}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.modal}>
+            <View style={styles.header}>
+              <View style={styles.iconBadge}>
+                {isSetup ? (
+                  <Shield size={22} color={colors.accent} />
+                ) : (
+                  <KeyRound size={22} color={colors.accent} />
+                )}
+              </View>
+              {!(required && isSetup) ? (
+                <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8}>
+                  <X size={18} color={colors.textMuted} />
+                </Pressable>
               ) : (
-                <KeyRound size={22} color={colors.accent} />
+                <View style={styles.requiredPill}>
+                  <Text style={styles.requiredPillText}>Required</Text>
+                </View>
               )}
             </View>
-            {!(required && isSetup) ? (
-              <Pressable onPress={handleClose} style={styles.closeBtn} hitSlop={8}>
-                <X size={18} color={colors.textMuted} />
-              </Pressable>
-            ) : (
-              <View style={styles.requiredPill}>
-                <Text style={styles.requiredPillText}>Required</Text>
+
+            <Text style={styles.title}>
+              {isSetup ? 'Set Your Master Key' : 'Unlock Vault'}
+            </Text>
+            <Text style={styles.description}>
+              {isSetup
+                ? 'No Master Key is set yet. Create one now to encrypt every password with AES-256-GCM. You will need this key each time you unlock the vault.'
+                : 'Enter your Master Key to decrypt vault items in memory.'}
+            </Text>
+
+            {isSetup ? (
+              <View style={styles.tipsBox}>
+                <Text style={styles.tipsTitle}>Choose a strong key</Text>
+                <Text style={styles.tipsText}>
+                  At least 8 characters · Store it safely · Not the same as your
+                  account password
+                </Text>
               </View>
-            )}
-          </View>
+            ) : null}
 
-          <Text style={styles.title}>
-            {isSetup ? 'Set Your Master Key' : 'Unlock Vault'}
-          </Text>
-          <Text style={styles.description}>
-            {isSetup
-              ? 'No Master Key is set yet. Create one now to encrypt every password with AES-256-GCM. You will need this key each time you unlock the vault.'
-              : 'Enter your Master Key to decrypt vault items in memory.'}
-          </Text>
+            {error ? (
+              <View style={styles.errorBox}>
+                <AlertTriangle size={14} color={colors.danger} />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
 
-          {isSetup ? (
-            <View style={styles.tipsBox}>
-              <Text style={styles.tipsTitle}>Choose a strong key</Text>
-              <Text style={styles.tipsText}>
-                At least 8 characters · Store it safely · Not the same as your
-                account password
-              </Text>
-            </View>
-          ) : null}
+            <Text style={styles.label}>
+              {isSetup ? 'New Master Key' : 'Master Key'}
+            </Text>
+            <TextInput
+              value={key}
+              onChangeText={setKey}
+              placeholder={isSetup ? 'Create a strong Master Key' : 'Enter Master Key'}
+              placeholderTextColor={colors.textDim}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus={!showBiometric}
+              style={styles.input}
+              editable={!submitting && !isLoading}
+              onSubmitEditing={isSetup ? undefined : handleSubmit}
+            />
 
-          {error ? (
-            <View style={styles.errorBox}>
-              <AlertTriangle size={14} color={colors.danger} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
+            {isSetup ? (
+              <>
+                <Text style={styles.label}>Confirm Master Key</Text>
+                <TextInput
+                  value={confirmKey}
+                  onChangeText={setConfirmKey}
+                  placeholder="Re-enter Master Key"
+                  placeholderTextColor={colors.textDim}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.input}
+                  editable={!submitting && !isLoading}
+                  onSubmitEditing={handleSubmit}
+                />
+              </>
+            ) : null}
 
-          <Text style={styles.label}>
-            {isSetup ? 'New Master Key' : 'Master Key'}
-          </Text>
-          <TextInput
-            value={key}
-            onChangeText={setKey}
-            placeholder={isSetup ? 'Create a strong Master Key' : 'Enter Master Key'}
-            placeholderTextColor={colors.textDim}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoFocus={!showBiometric}
-            style={styles.input}
-            editable={!submitting && !isLoading}
-            onSubmitEditing={isSetup ? undefined : handleSubmit}
-          />
-
-          {isSetup ? (
-            <>
-              <Text style={styles.label}>Confirm Master Key</Text>
-              <TextInput
-                value={confirmKey}
-                onChangeText={setConfirmKey}
-                placeholder="Re-enter Master Key"
-                placeholderTextColor={colors.textDim}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={styles.input}
-                editable={!submitting && !isLoading}
-                onSubmitEditing={handleSubmit}
-              />
-            </>
-          ) : null}
-
-          <Pressable
-            style={[
-              styles.submit,
-              (submitting || isLoading) && styles.submitDisabled,
-            ]}
-            onPress={handleSubmit}
-            disabled={submitting || isLoading}
-          >
-            {submitting || isLoading ? (
-              <ActivityIndicator color={colors.text} />
-            ) : (
-              <Text style={styles.submitText}>
-                {isSetup ? 'Save Master Key & Unlock' : 'Unlock Vault'}
-              </Text>
-            )}
-          </Pressable>
-
-          {showBiometric ? (
             <Pressable
               style={[
-                styles.biometricBtn,
+                styles.submit,
                 (submitting || isLoading) && styles.submitDisabled,
               ]}
-              onPress={handleBiometric}
+              onPress={handleSubmit}
               disabled={submitting || isLoading}
             >
-              <BiometricIcon size={18} color={colors.accent} />
-              <Text style={styles.biometricText}>
-                Unlock with {biometricLabel}
-              </Text>
+              {submitting || isLoading ? (
+                <ActivityIndicator color={colors.text} />
+              ) : (
+                <Text style={styles.submitText}>
+                  {isSetup ? 'Save Master Key & Unlock' : 'Unlock Vault'}
+                </Text>
+              )}
             </Pressable>
-          ) : null}
-        </View>
+
+            {showBiometric ? (
+              <Pressable
+                style={[
+                  styles.biometricBtn,
+                  (submitting || isLoading) && styles.submitDisabled,
+                ]}
+                onPress={handleBiometric}
+                disabled={submitting || isLoading}
+              >
+                <BiometricIcon size={18} color={colors.accent} />
+                <Text style={styles.biometricText}>
+                  Unlock with {biometricLabel}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
+  backdrop: {
     flex: 1,
     backgroundColor: colors.overlay,
+  },
+  overlay: {
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.lg,
