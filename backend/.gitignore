@@ -36,3 +36,7 @@ data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+
+# Cloudflare Wrangler
+.wrangler/
+.dev.vars

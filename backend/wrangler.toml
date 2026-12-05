@@ -1,0 +1,7 @@
+name = "passup-backend-worker"
+main = "worker/index.ts"
+compatibility_date = "2025-12-01"
+
+[vars]
+ORIGIN_URL = "https://passup-fvzp.onrender.com"
+ALLOWED_ORIGINS = "*"
