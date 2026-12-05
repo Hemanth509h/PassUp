@@ -12,17 +12,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Lock,
-  Mail,
   KeyRound,
   Eye,
   EyeOff,
   ArrowRight,
   Shield,
   AlertCircle,
+  Mail,
 } from 'lucide-react-native';
 
 import { authApi } from '../../apis/apis';
+import { PassUpLogo } from '../../components/PassUpLogo';
 import { colors, radii } from '../../theme';
 
 export default function LoginScreen() {
@@ -90,8 +90,8 @@ export default function LoginScreen() {
         </View>
 
         <View style={styles.centerContent}>
-          <View style={styles.logoBadge}>
-            <Lock size={30} color={colors.accent} strokeWidth={2} />
+          <View style={styles.logoWrap}>
+            <PassUpLogo size="md" />
           </View>
 
           <Text style={styles.brand}>PassUp</Text>
@@ -253,17 +253,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 20,
   },
-  logoBadge: {
-    width: 68,
-    height: 68,
-    marginBottom: 14,
-    borderRadius: 22,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+  logoWrap: {
     alignSelf: 'center',
+    marginBottom: 14,
   },
   brand: {
     color: colors.accent,

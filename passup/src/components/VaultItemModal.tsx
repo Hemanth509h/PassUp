@@ -1,16 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
-  Pressable,
-  Modal,
-  ScrollView,
-  StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
-import { AlertTriangle, Check, Copy, Eye, EyeOff, X } from 'lucide-react-native';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  CreditCard,
+  Eye,
+  EyeOff,
+  FileText,
+  Folder,
+  FolderPlus,
+  Globe,
+  Key,
+  RefreshCw,
+  Star,
+  X,
+} from 'lucide-react-native';
 
 import type { CreateVaultItemInput, ItemCategory, VaultItem } from '../app/types';
 import { colors, radii, spacing } from '../theme';
@@ -35,6 +52,8 @@ const CATEGORIES: { id: ItemCategory; label: string }[] = [
   { id: 'note', label: 'Note' },
 ];
 
+const STARTER_GROUPS = ['Personal', 'Work', 'Finance', 'Social', 'Shopping', 'Developer'];
+
 const emptyForm = {
   title: '',
   category: 'login' as ItemCategory,
@@ -44,11 +63,87 @@ const emptyForm = {
   group: '',
   url: '',
   notes: '',
+  favorite: false,
   cardNumber: '',
   cardholderName: '',
   expiryDate: '',
   cvv: '',
 };
+
+function evaluateStrength(password: string): {
+  label: 'Weak' | 'Medium' | 'Strong';
+  color: string;
+  ratio: number;
+} {
+  if (!password) return { label: 'Weak', color: colors.danger, ratio: 0 };
+  let score = 0;
+  if (password.length >= 8) score += 1;
+  if (password.length >= 12) score += 1;
+  if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
+  if (/\d/.test(password)) score += 1;
+  if (/[^A-Za-z0-9]/.test(password)) score += 1;
+
+  if (score <= 2) return { label: 'Weak', color: colors.danger, ratio: 0.33 };
+  if (score <= 4) return { label: 'Medium', color: colors.warning, ratio: 0.66 };
+  return { label: 'Strong', color: colors.success, ratio: 1 };
+}
+
+function generateStrongPassword(length = 16): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%^&*-_=+?';
+  const all = upper + lower + digits + symbols;
+
+  const randomIndex = (max: number) => {
+    const cryptoObj = globalThis.crypto;
+    if (cryptoObj?.getRandomValues) {
+      const arr = new Uint32Array(1);
+      cryptoObj.getRandomValues(arr);
+      return arr[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  };
+
+  const chars = [
+    upper[randomIndex(upper.length)],
+    lower[randomIndex(lower.length)],
+    digits[randomIndex(digits.length)],
+    symbols[randomIndex(symbols.length)],
+  ];
+  while (chars.length < length) {
+    chars.push(all[randomIndex(all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = randomIndex(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
+}
+
+function renderCategoryIcon(category: ItemCategory) {
+  switch (category) {
+    case 'card':
+      return <CreditCard size={18} color="#38bdf8" />;
+    case 'api_key':
+      return <Key size={18} color="#818cf8" />;
+    case 'note':
+      return <FileText size={18} color="#2dd4bf" />;
+    default:
+      return <Globe size={18} color={colors.accent} />;
+  }
+}
+
+function formatEntryDate(iso?: string): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
 
 export function VaultItemModal({
   visible,
@@ -65,12 +160,18 @@ export function VaultItemModal({
   const [submitting, setSubmitting] = useState(false);
   const [activeMode, setActiveMode] = useState<VaultItemModalMode>(mode);
   const [showSecrets, setShowSecrets] = useState(false);
+  const [showEditSecret, setShowEditSecret] = useState(false);
+  const [groupDropdownOpen, setGroupDropdownOpen] = useState(false);
+  const [creatingCustomGroup, setCreatingCustomGroup] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
     setActiveMode(initialItem ? mode : 'create');
     setShowSecrets(false);
+    setShowEditSecret(false);
+    setGroupDropdownOpen(false);
+    setCreatingCustomGroup(false);
     setCopiedKey(null);
     if (initialItem) {
       setForm({
@@ -82,6 +183,7 @@ export function VaultItemModal({
         group: initialItem.group || '',
         url: initialItem.url || '',
         notes: initialItem.notes || '',
+        favorite: Boolean(initialItem.favorite),
         cardNumber: initialItem.cardDetails?.cardNumber || '',
         cardholderName: initialItem.cardDetails?.cardholderName || '',
         expiryDate: initialItem.cardDetails?.expiryDate || '',
@@ -93,7 +195,10 @@ export function VaultItemModal({
     setError(null);
   }, [visible, initialItem, mode, defaultGroup]);
 
-  const update = (key: keyof typeof emptyForm, value: string) => {
+  const update = <K extends keyof typeof emptyForm>(
+    key: K,
+    value: (typeof emptyForm)[K],
+  ) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -124,7 +229,7 @@ export function VaultItemModal({
       group: form.group.trim(),
       url: form.url.trim() || undefined,
       notes: form.notes.trim() || undefined,
-      favorite: initialItem?.favorite,
+      favorite: form.favorite,
     };
 
     if (form.category === 'card') {
@@ -148,26 +253,61 @@ export function VaultItemModal({
   };
 
   const isView = activeMode === 'view' && !!initialItem;
-  const title =
-    activeMode === 'view'
-      ? form.title || 'Vault Item'
-      : initialItem
-        ? 'Edit Vault Item'
-        : 'Add Vault Item';
+  const dropdownGroups = [
+    ...existingGroups,
+    ...STARTER_GROUPS.filter((g) => !existingGroups.includes(g)),
+  ];
+  const title = isView
+    ? form.title || 'Vault Entry'
+    : initialItem
+      ? 'Edit Entry'
+      : 'New Vault Entry';
+  const strength = evaluateStrength(form.password);
+  const updatedLabel = formatEntryDate(
+    initialItem?.updatedAt || initialItem?.createdAt,
+  );
 
   const renderViewField = (
     label: string,
     value: string,
-    opts?: { secret?: boolean; copyKey?: string; copyLabel?: string },
+    opts?: {
+      secret?: boolean;
+      mono?: boolean;
+      copyKey?: string;
+      copyLabel?: string;
+      badge?: { text: string; color: string };
+    },
   ) => {
     if (!value) return null;
     const display =
-      opts?.secret && !showSecrets ? '•'.repeat(Math.min(value.length, 12)) : value;
+      opts?.secret && !showSecrets
+        ? '•'.repeat(Math.min(Math.max(value.length, 8), 16))
+        : value;
     return (
       <View style={styles.viewField} key={label}>
-        <Text style={styles.label}>{label}</Text>
+        <View style={styles.viewFieldLabelRow}>
+          <Text style={styles.label}>{label}</Text>
+          {opts?.badge ? (
+            <View
+              style={[
+                styles.strengthPill,
+                { borderColor: opts.badge.color },
+              ]}
+            >
+              <Text style={[styles.strengthPillText, { color: opts.badge.color }]}>
+                {opts.badge.text}
+              </Text>
+            </View>
+          ) : null}
+        </View>
         <View style={styles.viewValueRow}>
-          <Text style={styles.viewValue} selectable>
+          <Text
+            style={[
+              styles.viewValue,
+              (opts?.mono || (opts?.secret && showSecrets)) && styles.monoText,
+            ]}
+            selectable
+          >
             {display}
           </Text>
           {opts?.secret ? (
@@ -177,15 +317,18 @@ export function VaultItemModal({
               hitSlop={6}
             >
               {showSecrets ? (
-                <EyeOff size={14} color={colors.textMuted} />
+                <EyeOff size={15} color={colors.textMuted} />
               ) : (
-                <Eye size={14} color={colors.textMuted} />
+                <Eye size={15} color={colors.textMuted} />
               )}
             </Pressable>
           ) : null}
           {opts?.copyKey && onCopy ? (
             <Pressable
-              style={styles.iconAction}
+              style={[
+                styles.iconAction,
+                copiedKey === opts.copyKey && styles.iconActionCopied,
+              ]}
               onPress={() =>
                 handleCopy(value, opts.copyLabel || label, opts.copyKey!)
               }
@@ -210,21 +353,42 @@ export function VaultItemModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        style={styles.overlay}
-        behavior="padding"
-      >
+      <KeyboardAvoidingView style={styles.overlay} behavior="padding">
         <View style={styles.modal}>
           <View style={styles.header}>
+            {isView ? (
+              <View style={styles.entryIconBox}>
+                {renderCategoryIcon(form.category)}
+              </View>
+            ) : null}
             <Text style={styles.title} numberOfLines={1}>
               {title}
             </Text>
+            {!isView ? (
+              <Pressable
+                style={[
+                  styles.favoriteToggleBtn,
+                  form.favorite && styles.favoriteToggleActive,
+                ]}
+                onPress={() => update('favorite', !form.favorite)}
+                hitSlop={6}
+              >
+                <Star
+                  size={15}
+                  color={form.favorite ? colors.warning : colors.textMuted}
+                  fill={form.favorite ? colors.warning : 'transparent'}
+                />
+              </Pressable>
+            ) : null}
             <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
               <X size={18} color={colors.textMuted} />
             </Pressable>
           </View>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
             {error ? (
               <View style={styles.errorBox}>
                 <AlertTriangle size={14} color={colors.danger} />
@@ -234,11 +398,29 @@ export function VaultItemModal({
 
             {isView ? (
               <>
-                <View style={styles.viewBadge}>
-                  <Text style={styles.viewBadgeText}>
-                    {CATEGORIES.find((c) => c.id === form.category)?.label ||
-                      form.category}
-                  </Text>
+                <View style={styles.metaBadgeRow}>
+                  <View style={styles.viewBadge}>
+                    <Text style={styles.viewBadgeText}>
+                      {CATEGORIES.find((c) => c.id === form.category)?.label ||
+                        form.category}
+                    </Text>
+                  </View>
+                  {form.group.trim() ? (
+                    <View style={styles.groupBadge}>
+                      <Folder size={12} color={colors.accent} />
+                      <Text style={styles.groupBadgeText}>{form.group}</Text>
+                    </View>
+                  ) : null}
+                  {form.favorite ? (
+                    <View style={styles.starBadge}>
+                      <Star
+                        size={11}
+                        color={colors.warning}
+                        fill={colors.warning}
+                      />
+                      <Text style={styles.starBadgeText}>Starred</Text>
+                    </View>
+                  ) : null}
                 </View>
 
                 {renderViewField('Username', form.username, {
@@ -254,28 +436,43 @@ export function VaultItemModal({
                   form.password,
                   {
                     secret: true,
+                    mono: true,
                     copyKey: 'password',
                     copyLabel:
                       form.category === 'api_key' ? 'API Key' : 'Password',
+                    badge:
+                      form.category === 'login' && form.password
+                        ? { text: strength.label, color: strength.color }
+                        : undefined,
                   },
                 )}
                 {renderViewField('URL', form.url, {
                   copyKey: 'url',
                   copyLabel: 'URL',
                 })}
-                {renderViewField('Group', form.group)}
                 {renderViewField('Card number', form.cardNumber, {
                   secret: true,
+                  mono: true,
                   copyKey: 'cardNumber',
                   copyLabel: 'Card Number',
                 })}
                 {renderViewField('Cardholder name', form.cardholderName)}
                 {renderViewField('Expiry', form.expiryDate)}
-                {renderViewField('CVV', form.cvv, { secret: true })}
+                {renderViewField('CVV', form.cvv, { secret: true, mono: true })}
                 {renderViewField(
                   form.category === 'note' ? 'Secure note' : 'Notes',
                   form.notes,
+                  {
+                    copyKey: form.category === 'note' ? 'notes' : undefined,
+                    copyLabel: 'Secure note',
+                  },
                 )}
+
+                {updatedLabel ? (
+                  <Text style={styles.metaTimestamp}>
+                    Saved · {updatedLabel}
+                  </Text>
+                ) : null}
               </>
             ) : (
               <>
@@ -307,60 +504,122 @@ export function VaultItemModal({
                 <Text style={styles.label}>Title</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder="e.g. GitHub"
+                  placeholder="e.g. GitHub, HDFC Bank"
                   placeholderTextColor={colors.textDim}
                   value={form.title}
                   onChangeText={(v) => update('title', v)}
                 />
 
                 <Text style={styles.label}>Group (optional)</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="e.g. Personal, Work"
-                  placeholderTextColor={colors.textDim}
-                  value={form.group}
-                  onChangeText={(v) => update('group', v)}
-                  maxLength={40}
-                />
-                {existingGroups.length > 0 || form.group.trim() ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.groupChipsRow}
+                <Pressable
+                  style={[
+                    styles.dropdownTrigger,
+                    groupDropdownOpen && styles.dropdownTriggerOpen,
+                  ]}
+                  onPress={() => setGroupDropdownOpen((v) => !v)}
+                >
+                  <Folder
+                    size={15}
+                    color={form.group.trim() ? colors.accent : colors.textDim}
+                  />
+                  <Text
+                    style={[
+                      styles.dropdownTriggerText,
+                      !form.group.trim() && styles.dropdownPlaceholder,
+                    ]}
+                    numberOfLines={1}
                   >
-                    {form.group.trim() ? (
-                      <Pressable
-                        style={styles.groupPickChip}
-                        onPress={() => update('group', '')}
-                      >
-                        <Text style={styles.groupPickText}>Clear</Text>
-                      </Pressable>
-                    ) : null}
-                    {existingGroups.map((groupName) => {
+                    {form.group.trim() || 'Select a group'}
+                  </Text>
+                  {groupDropdownOpen ? (
+                    <ChevronUp size={16} color={colors.accent} />
+                  ) : (
+                    <ChevronDown size={16} color={colors.textMuted} />
+                  )}
+                </Pressable>
+
+                {groupDropdownOpen ? (
+                  <View style={styles.dropdownMenu}>
+                    <Pressable
+                      style={[
+                        styles.dropdownOption,
+                        !form.group.trim() &&
+                          !creatingCustomGroup &&
+                          styles.dropdownOptionActive,
+                      ]}
+                      onPress={() => {
+                        update('group', '');
+                        setCreatingCustomGroup(false);
+                        setGroupDropdownOpen(false);
+                      }}
+                    >
+                      <Text style={styles.dropdownOptionText}>
+                        No group (Ungrouped)
+                      </Text>
+                      {!form.group.trim() && !creatingCustomGroup ? (
+                        <Check size={14} color={colors.accent} />
+                      ) : null}
+                    </Pressable>
+
+                    {dropdownGroups.map((groupName) => {
                       const active = form.group.trim() === groupName;
                       return (
                         <Pressable
                           key={groupName}
                           style={[
-                            styles.groupPickChip,
-                            active && styles.groupPickChipActive,
+                            styles.dropdownOption,
+                            active && styles.dropdownOptionActive,
                           ]}
-                          onPress={() =>
-                            update('group', active ? '' : groupName)
-                          }
+                          onPress={() => {
+                            update('group', groupName);
+                            setCreatingCustomGroup(false);
+                            setGroupDropdownOpen(false);
+                          }}
                         >
-                          <Text
-                            style={[
-                              styles.groupPickText,
-                              active && styles.groupPickTextActive,
-                            ]}
-                          >
-                            {groupName}
-                          </Text>
+                          <View style={styles.dropdownOptionLeft}>
+                            <Folder size={13} color={colors.accent} />
+                            <Text style={styles.dropdownOptionText}>
+                              {groupName}
+                            </Text>
+                          </View>
+                          {active ? (
+                            <Check size={14} color={colors.accent} />
+                          ) : null}
                         </Pressable>
                       );
                     })}
-                  </ScrollView>
+
+                    <Pressable
+                      style={[
+                        styles.dropdownOption,
+                        styles.dropdownOptionCreate,
+                      ]}
+                      onPress={() => {
+                        setCreatingCustomGroup(true);
+                        setGroupDropdownOpen(false);
+                      }}
+                    >
+                      <View style={styles.dropdownOptionLeft}>
+                        <FolderPlus size={13} color={colors.accent} />
+                        <Text style={styles.dropdownCreateText}>
+                          Create new group…
+                        </Text>
+                      </View>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {creatingCustomGroup ||
+                (form.group.trim() !== '' &&
+                  !dropdownGroups.includes(form.group.trim())) ? (
+                  <TextInput
+                    style={styles.input}
+                    placeholder="New group name (e.g. Work, Finance)"
+                    placeholderTextColor={colors.textDim}
+                    value={form.group}
+                    onChangeText={(v) => update('group', v)}
+                    maxLength={40}
+                  />
                 ) : null}
 
                 {(form.category === 'login' || form.category === 'api_key') && (
@@ -384,24 +643,77 @@ export function VaultItemModal({
                       value={form.email}
                       onChangeText={(v) => update('email', v)}
                     />
-                    <Text style={styles.label}>
-                      {form.category === 'api_key'
-                        ? 'API Key / Secret'
-                        : 'Password'}
-                    </Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder={
-                        form.category === 'api_key'
-                          ? 'Secret value'
-                          : 'Password'
-                      }
-                      placeholderTextColor={colors.textDim}
-                      secureTextEntry
-                      autoCapitalize="none"
-                      value={form.password}
-                      onChangeText={(v) => update('password', v)}
-                    />
+
+                    <View style={styles.passwordLabelRow}>
+                      <Text style={styles.label}>
+                        {form.category === 'api_key'
+                          ? 'API Key / Secret'
+                          : 'Password'}
+                      </Text>
+                      {form.category === 'login' ? (
+                        <Pressable
+                          style={styles.generateBtn}
+                          onPress={() => {
+                            update('password', generateStrongPassword(16));
+                            setShowEditSecret(true);
+                          }}
+                        >
+                          <RefreshCw size={11} color={colors.accent} />
+                          <Text style={styles.generateBtnText}>Generate</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                    <View style={styles.secretInputRow}>
+                      <TextInput
+                        style={styles.secretInput}
+                        placeholder={
+                          form.category === 'api_key'
+                            ? 'Secret value'
+                            : 'Password'
+                        }
+                        placeholderTextColor={colors.textDim}
+                        secureTextEntry={!showEditSecret}
+                        autoCapitalize="none"
+                        value={form.password}
+                        onChangeText={(v) => update('password', v)}
+                      />
+                      <Pressable
+                        style={styles.eyeAction}
+                        onPress={() => setShowEditSecret((v) => !v)}
+                        hitSlop={6}
+                      >
+                        {showEditSecret ? (
+                          <EyeOff size={16} color={colors.textMuted} />
+                        ) : (
+                          <Eye size={16} color={colors.textMuted} />
+                        )}
+                      </Pressable>
+                    </View>
+
+                    {form.category === 'login' && form.password.length > 0 ? (
+                      <View style={styles.strengthMeterWrap}>
+                        <View style={styles.strengthTrack}>
+                          <View
+                            style={[
+                              styles.strengthFill,
+                              {
+                                width: `${Math.round(strength.ratio * 100)}%`,
+                                backgroundColor: strength.color,
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text
+                          style={[
+                            styles.strengthLabel,
+                            { color: strength.color },
+                          ]}
+                        >
+                          {strength.label}
+                        </Text>
+                      </View>
+                    ) : null}
+
                     <Text style={styles.label}>URL (optional)</Text>
                     <TextInput
                       style={styles.input}
@@ -433,24 +745,42 @@ export function VaultItemModal({
                       value={form.cardholderName}
                       onChangeText={(v) => update('cardholderName', v)}
                     />
-                    <Text style={styles.label}>Expiry</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="MM/YY"
-                      placeholderTextColor={colors.textDim}
-                      value={form.expiryDate}
-                      onChangeText={(v) => update('expiryDate', v)}
-                    />
-                    <Text style={styles.label}>CVV</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="•••"
-                      placeholderTextColor={colors.textDim}
-                      secureTextEntry
-                      keyboardType="number-pad"
-                      value={form.cvv}
-                      onChangeText={(v) => update('cvv', v)}
-                    />
+                    <View style={styles.twoColRow}>
+                      <View style={styles.twoColItem}>
+                        <Text style={styles.label}>Expiry</Text>
+                        <TextInput
+                          style={styles.input}
+                          placeholder="MM/YY"
+                          placeholderTextColor={colors.textDim}
+                          value={form.expiryDate}
+                          onChangeText={(v) => update('expiryDate', v)}
+                        />
+                      </View>
+                      <View style={styles.twoColItem}>
+                        <Text style={styles.label}>CVV</Text>
+                        <View style={styles.secretInputRow}>
+                          <TextInput
+                            style={styles.secretInput}
+                            placeholder="•••"
+                            placeholderTextColor={colors.textDim}
+                            secureTextEntry={!showEditSecret}
+                            keyboardType="number-pad"
+                            value={form.cvv}
+                            onChangeText={(v) => update('cvv', v)}
+                          />
+                          <Pressable
+                            style={styles.eyeAction}
+                            onPress={() => setShowEditSecret((v) => !v)}
+                          >
+                            {showEditSecret ? (
+                              <EyeOff size={15} color={colors.textMuted} />
+                            ) : (
+                              <Eye size={15} color={colors.textMuted} />
+                            )}
+                          </Pressable>
+                        </View>
+                      </View>
+                    </View>
                   </>
                 )}
 
@@ -486,7 +816,7 @@ export function VaultItemModal({
                   style={styles.saveBtn}
                   onPress={() => setActiveMode('edit')}
                 >
-                  <Text style={styles.saveText}>Edit</Text>
+                  <Text style={styles.saveText}>Edit Entry</Text>
                 </Pressable>
               </>
             ) : (
@@ -503,7 +833,7 @@ export function VaultItemModal({
                     <ActivityIndicator color={colors.text} />
                   ) : (
                     <Text style={styles.saveText}>
-                      {initialItem ? 'Save Changes' : 'Create Item'}
+                      {initialItem ? 'Save Changes' : 'Save Entry'}
                     </Text>
                   )}
                 </Pressable>
@@ -536,14 +866,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: spacing.md,
-    gap: 12,
+    gap: 10,
+  },
+  entryIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   title: {
     flex: 1,
     color: colors.text,
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: '700',
     letterSpacing: -0.3,
+  },
+  favoriteToggleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.md,
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  favoriteToggleActive: {
+    backgroundColor: colors.warningSoft,
+    borderColor: 'rgba(251,191,36,0.38)',
   },
   closeBtn: {
     width: 36,
@@ -571,13 +925,18 @@ const styles = StyleSheet.create({
     color: colors.danger,
     fontSize: 12,
   },
+  metaBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 14,
+  },
   viewBadge: {
-    alignSelf: 'flex-start',
     backgroundColor: colors.primarySoft,
     borderRadius: radii.sm,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    marginBottom: 14,
   },
   viewBadgeText: {
     color: colors.accent,
@@ -586,8 +945,54 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
+  groupBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  groupBadgeText: {
+    color: colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  starBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.warningSoft,
+    borderRadius: radii.sm,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  starBadgeText: {
+    color: colors.warning,
+    fontSize: 11,
+    fontWeight: '700',
+  },
   viewField: {
     marginBottom: 14,
+  },
+  viewFieldLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  strengthPill: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 1,
+  },
+  strengthPillText: {
+    fontSize: 10,
+    fontWeight: '700',
   },
   viewValueRow: {
     flexDirection: 'row',
@@ -606,12 +1011,25 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 14,
   },
+  monoText: {
+    fontFamily: 'monospace',
+  },
   iconAction: {
-    width: 28,
-    height: 28,
+    width: 30,
+    height: 30,
     borderRadius: radii.sm,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  iconActionCopied: {
+    backgroundColor: colors.successSoft,
+  },
+  metaTimestamp: {
+    color: colors.textDim,
+    fontSize: 11,
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 8,
   },
   categoryRow: {
     flexDirection: 'row',
@@ -656,30 +1074,143 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginBottom: 12,
   },
-  groupChipsRow: {
-    gap: 6,
-    marginTop: -4,
-    marginBottom: 12,
-  },
-  groupPickChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
+  dropdownTrigger: {
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     backgroundColor: colors.bgElevated,
     borderWidth: 1,
     borderColor: colors.border,
+    borderRadius: radii.md,
+    paddingHorizontal: 12,
+    marginBottom: 12,
   },
-  groupPickChipActive: {
-    backgroundColor: colors.primary,
+  dropdownTriggerOpen: {
     borderColor: colors.primary,
+    marginBottom: 6,
   },
-  groupPickText: {
-    color: colors.textMuted,
-    fontSize: 11,
+  dropdownTriggerText: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  dropdownPlaceholder: {
+    color: colors.textDim,
+    fontWeight: '400',
+  },
+  dropdownMenu: {
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    marginBottom: 12,
+    overflow: 'hidden',
+  },
+  dropdownOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  dropdownOptionActive: {
+    backgroundColor: colors.primarySoft,
+  },
+  dropdownOptionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dropdownOptionText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  dropdownOptionCreate: {
+    borderBottomWidth: 0,
+  },
+  dropdownCreateText: {
+    color: colors.accent,
+    fontSize: 13,
     fontWeight: '600',
   },
-  groupPickTextActive: {
+  passwordLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  generateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: colors.primarySoft,
+    marginBottom: 6,
+  },
+  generateBtnText: {
+    color: colors.accent,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  secretInputRow: {
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    marginBottom: 12,
+  },
+  secretInput: {
+    flex: 1,
+    height: '100%',
     color: colors.text,
+    paddingHorizontal: 12,
+    fontSize: 14,
+  },
+  eyeAction: {
+    width: 44,
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  strengthMeterWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: -4,
+    marginBottom: 12,
+  },
+  strengthTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: colors.bgElevated,
+    overflow: 'hidden',
+  },
+  strengthFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  strengthLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    minWidth: 46,
+    textAlign: 'right',
+  },
+  twoColRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  twoColItem: {
+    flex: 1,
   },
   notesInput: {
     height: 100,

@@ -29,6 +29,54 @@ import type {
 const PREFS_STORAGE_KEY = 'passup_vault_preferences';
 /** Only a flag — the key itself lives in SecureStore */
 const BIOMETRIC_SAVED_KEY = 'passup_biometric_key_saved';
+/** Local fallback cache for item groups if the remote API lags behind. */
+const LOCAL_GROUPS_STORAGE_KEY = 'passup_local_groups';
+
+function itemGroupKey(item: Pick<VaultItem, 'id' | 'entryID'>): string {
+  return item.entryID || item.id;
+}
+
+async function readLocalGroups(): Promise<Record<string, string>> {
+  try {
+    const raw = await AsyncStorage.getItem(LOCAL_GROUPS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeLocalGroups(map: Record<string, string>): Promise<void> {
+  try {
+    await AsyncStorage.setItem(LOCAL_GROUPS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // non-fatal
+  }
+}
+
+async function applyAndSyncLocalGroups(entries: VaultItem[]): Promise<VaultItem[]> {
+  const localMap = await readLocalGroups();
+  let changed = false;
+  const merged = entries.map((entry) => {
+    const key = itemGroupKey(entry);
+    const serverGroup = entry.group?.trim();
+    if (serverGroup) {
+      if (localMap[key] !== serverGroup) {
+        localMap[key] = serverGroup;
+        changed = true;
+      }
+      return { ...entry, group: serverGroup };
+    }
+    const cachedGroup = localMap[key]?.trim();
+    if (cachedGroup) {
+      return { ...entry, group: cachedGroup };
+    }
+    return entry;
+  });
+  if (changed) void writeLocalGroups(localMap);
+  return merged;
+}
 
 const DEFAULT_PREFERENCES: VaultPreferences = {
   autoLockMinutes: '5',
@@ -187,6 +235,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     vaultApi
       .listEntries()
+      .then((entries) => applyAndSyncLocalGroups(entries))
       .then((entries) => {
         setItems(entries);
         setError(null);
@@ -198,7 +247,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const loadLockedPreview = useCallback(async () => {
     try {
       const entries = await vaultApi.listEntries();
-      setItems(entries);
+      setItems(await applyAndSyncLocalGroups(entries));
       setError(null);
     } catch (err: any) {
       setError(err?.message || 'Failed to load vault entries');
@@ -221,7 +270,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     try {
       const entries = await vaultApi.listEntries(masterKey || undefined);
-      setItems(entries);
+      setItems(await applyAndSyncLocalGroups(entries));
       setError(null);
     } catch (err: any) {
       setError(err?.message || 'Failed to load vault entries');
@@ -272,7 +321,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         setIsUnlocked(true);
         setHasMasterKey(true);
         const entries = await vaultApi.listEntries(trimmed);
-        setItems(entries);
+        setItems(await applyAndSyncLocalGroups(entries));
         const seconds = autoLockToSeconds(preferences.autoLockMinutes);
         setAutoLockSecondsLeft(seconds);
         if (result?.isNew) {
@@ -351,9 +400,18 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     async (input: CreateVaultItemInput) => {
       if (!masterKey) throw new Error('Unlock the vault first.');
       const created = await vaultApi.createEntry(input, masterKey);
-      setItems((prev) => [created, ...prev]);
+      const requestedGroup = input.group?.trim();
+      const finalItem = requestedGroup
+        ? { ...created, group: created.group?.trim() || requestedGroup }
+        : created;
+      if (requestedGroup) {
+        const localMap = await readLocalGroups();
+        localMap[itemGroupKey(finalItem)] = requestedGroup;
+        await writeLocalGroups(localMap);
+      }
+      setItems((prev) => [finalItem, ...prev]);
       extendAutoLock();
-      return created;
+      return finalItem;
     },
     [masterKey, extendAutoLock],
   );
@@ -362,20 +420,43 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     async (id: string, input: Partial<CreateVaultItemInput>) => {
       if (!masterKey) throw new Error('Unlock the vault first.');
       const updated = await vaultApi.updateEntry(id, input, masterKey);
-      setItems((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      let finalItem = updated;
+      if (input.group !== undefined) {
+        const requestedGroup = input.group.trim();
+        const localMap = await readLocalGroups();
+        const key = itemGroupKey(updated);
+        if (requestedGroup) {
+          localMap[key] = requestedGroup;
+          finalItem = { ...updated, group: updated.group?.trim() || requestedGroup };
+        } else {
+          delete localMap[key];
+          finalItem = { ...updated, group: undefined };
+        }
+        await writeLocalGroups(localMap);
+      } else {
+        const [merged] = await applyAndSyncLocalGroups([updated]);
+        finalItem = merged;
+      }
+      setItems((prev) => prev.map((item) => (item.id === id ? finalItem : item)));
       extendAutoLock();
-      return updated;
+      return finalItem;
     },
     [masterKey, extendAutoLock],
   );
 
   const deleteItem = useCallback(
     async (id: string) => {
+      const target = items.find((item) => item.id === id);
       await vaultApi.deleteEntry(id);
+      if (target) {
+        const localMap = await readLocalGroups();
+        delete localMap[itemGroupKey(target)];
+        await writeLocalGroups(localMap);
+      }
       setItems((prev) => prev.filter((item) => item.id !== id));
       extendAutoLock();
     },
-    [extendAutoLock],
+    [items, extendAutoLock],
   );
 
   const toggleFavorite = useCallback(
@@ -401,7 +482,22 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
           vaultApi.updateEntry(item.id, { group: normalized }, masterKey),
         ),
       );
-      const updatedMap = new Map(updatedList.map((entry) => [entry.id, entry]));
+      const localMap = await readLocalGroups();
+      const updatedMap = new Map<string, VaultItem>();
+      for (const entry of updatedList) {
+        const key = itemGroupKey(entry);
+        if (normalized) {
+          localMap[key] = normalized;
+          updatedMap.set(entry.id, {
+            ...entry,
+            group: entry.group?.trim() || normalized,
+          });
+        } else {
+          delete localMap[key];
+          updatedMap.set(entry.id, { ...entry, group: undefined });
+        }
+      }
+      await writeLocalGroups(localMap);
       setItems((prev) => prev.map((item) => updatedMap.get(item.id) ?? item));
       extendAutoLock();
     },
