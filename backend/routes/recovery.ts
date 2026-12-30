@@ -1,13 +1,13 @@
 import express from "express";
+import mongoose from "mongoose";
 
 import { protect } from "../middleware/auth.js";
 import {
   MasterKeyEntry,
   RecoveryKit,
-  VaultStore,
-  deleteAllMongoEntries,
+  deleteAllEntries,
 } from "../models/index.js";
-import { encryptText } from "../utils/crypto.js";
+import { MASTER_KEY_VERIFY, encryptText } from "../utils/crypto.js";
 import { errorMessage } from "../utils/errors.js";
 import {
   generateBackupCodes,
@@ -18,7 +18,6 @@ import {
 } from "../utils/recovery.js";
 
 const router = express.Router();
-const MASTER_KEY_VERIFY = "Pass-up@2026";
 
 const kitPayload = (kit: {
   enabled: boolean;
@@ -136,17 +135,16 @@ router.post("/recovery/reset-master-key", protect, async (req, res) => {
       });
     }
 
-    // Wipe SQLite cache + MongoDB durable store (old ciphertext unrecoverable)
-    VaultStore.deleteAllForUser(req.userId!);
-    await deleteAllMongoEntries(req.userId!);
-
-    // Store only a new verifier blob — never the Master Key itself
-    const encrypted = encryptText(MASTER_KEY_VERIFY, String(newMasterKey));
-    await MasterKeyEntry.findOneAndUpdate(
-      { userId: req.userId },
-      { masterkeyencrypt: encrypted },
-      { upsert: true, new: true },
-    );
+    // Old ciphertext is unrecoverable. Wipe it and set the new verifier
+    // together, so a failure cannot leave the vault half reset.
+    await mongoose.connection.transaction(async (session) => {
+      await deleteAllEntries(req.userId!, session);
+      await MasterKeyEntry.findOneAndUpdate(
+        { userId: req.userId },
+        { masterkeyencrypt: encryptText(MASTER_KEY_VERIFY, String(newMasterKey)) },
+        { upsert: true, session },
+      );
+    });
 
     kit.lastVerifiedAt = new Date();
     await kit.save();

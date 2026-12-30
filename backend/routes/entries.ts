@@ -1,26 +1,27 @@
 import express from "express";
+import mongoose from "mongoose";
 
 import { protect } from "../middleware/auth.js";
 import {
   MasterKeyEntry,
-  VaultStore,
-  upsertMongoEntry,
-  deleteMongoEntry,
-  deleteAllMongoEntries,
-  listMongoEntries,
+  createEntry,
+  deleteEntry,
+  findEntry,
+  listEntries,
+  updateEntry,
 } from "../models/index.js";
+import type { VaultEntryPatch } from "../models/MongoVault.js";
 import type { VaultCategory, VaultEntryRecord } from "../models/index.js";
-import { decryptText, encryptText } from "../utils/crypto.js";
+import {
+  MASTER_KEY_VERIFY,
+  decryptText,
+  encryptText,
+  getMasterKey,
+  matchesVerifier,
+} from "../utils/crypto.js";
 import { errorMessage } from "../utils/errors.js";
 
 const router = express.Router();
-const MASTER_KEY_VERIFY = "Pass-up@2026";
-
-/** Master Key arrives only via request header — never read from or written to DB. */
-const getMasterKey = (req: express.Request) => {
-  const value = req.headers["x-master-key"];
-  return typeof value === "string" ? value : undefined;
-};
 
 const estimateStrength = (password: string): string => {
   if (!password) return "Weak";
@@ -46,6 +47,9 @@ const decryptEntry = (
     }
   } catch (err) {
     console.error(`Failed to decrypt password for entry ${entryObj._id}:`, err);
+    // Never hand ciphertext back as if it were the password.
+    entryObj.password = undefined;
+    entryObj.decryptFailed = true;
   }
   try {
     if (typeof entryObj.cardDetails === "string" && entryObj.cardDetails) {
@@ -54,38 +58,15 @@ const decryptEntry = (
       );
     }
   } catch {
-    // leave encrypted/raw if decrypt fails
+    entryObj.cardDetails = undefined;
+    entryObj.decryptFailed = true;
   }
   return entryObj;
 };
 
-/** Prefer SQLite for speed; hydrate from MongoDB when the cache is empty. */
-async function listCachedEntries(userId: string): Promise<VaultEntryRecord[]> {
-  let entries = VaultStore.listByUser(userId);
-  if (entries.length === 0) {
-    const mongoEntries = await listMongoEntries(userId);
-    if (mongoEntries.length > 0) {
-      VaultStore.replaceAllForUser(userId, mongoEntries);
-      entries = VaultStore.listByUser(userId);
-    }
-  }
-  return entries;
-}
-
-/** Lookup an entry in SQLite, hydrating from MongoDB first if missing. */
-async function findCachedEntry(
-  id: string,
-  userId: string,
-): Promise<VaultEntryRecord | null> {
-  const cached = VaultStore.findByIdForUser(id, userId);
-  if (cached) return cached;
-  await listCachedEntries(userId);
-  return VaultStore.findByIdForUser(id, userId);
-}
-
 router.get("/entries", protect, async (req, res) => {
   try {
-    const entries = await listCachedEntries(req.userId!);
+    const entries = await listEntries(req.userId!);
     const masterKey = getMasterKey(req);
 
     if (masterKey) {
@@ -175,8 +156,7 @@ router.post("/entries", protect, async (req, res) => {
       (category === "card" ? cardDetails.cardNumber : notes) ||
       "secure-note";
 
-    // Fast path: SQLite cache
-    const entry = VaultStore.create({
+    const entry = await createEntry({
       userId: req.userId!,
       entryID:
         typeof entryID === "string" && entryID.trim()
@@ -199,11 +179,13 @@ router.post("/entries", protect, async (req, res) => {
         : undefined,
     });
 
-    // Durable copy in MongoDB (same ciphertext, never master key)
-    await upsertMongoEntry(entry);
-
     res.json({ status: "success", entry: decryptEntry(entry, masterKey) });
   } catch (error) {
+    if ((error as { code?: number })?.code === 11000) {
+      return res
+        .status(409)
+        .json({ status: "error", message: "This entry already exists." });
+    }
     console.error("Create entry error:", error);
     res.status(500).json({ status: "error", message: errorMessage(error) });
   }
@@ -228,7 +210,7 @@ router.put("/entries/:id", protect, async (req, res) => {
   const entryId = String(req.params.id);
 
   try {
-    const existing = await findCachedEntry(entryId, req.userId!);
+    const existing = await findEntry(entryId, req.userId!);
     if (!existing) {
       return res
         .status(404)
@@ -236,7 +218,7 @@ router.put("/entries/:id", protect, async (req, res) => {
     }
 
     const masterKey = getMasterKey(req);
-    const patch: Parameters<typeof VaultStore.update>[2] = {};
+    const patch: VaultEntryPatch = {};
 
     if (title !== undefined) patch.title = title;
     if (category !== undefined) patch.category = category as VaultCategory;
@@ -276,14 +258,12 @@ router.put("/entries/:id", protect, async (req, res) => {
       }
     }
 
-    const entry = VaultStore.update(entryId, req.userId!, patch);
+    const entry = await updateEntry(entryId, req.userId!, patch);
     if (!entry) {
       return res
         .status(404)
         .json({ status: "error", message: "Entry not found" });
     }
-
-    await upsertMongoEntry(entry);
 
     const payload = masterKey ? decryptEntry(entry, masterKey) : { ...entry };
     res.json({ status: "success", entry: payload });
@@ -295,15 +275,7 @@ router.put("/entries/:id", protect, async (req, res) => {
 
 router.delete("/entries/:id", protect, async (req, res) => {
   try {
-    const id = String(req.params.id);
-    const existing = await findCachedEntry(id, req.userId!);
-    const deletedLocal = VaultStore.deleteByIdForUser(id, req.userId!);
-    const deletedCloud = await deleteMongoEntry(
-      id,
-      req.userId!,
-      existing?.entryID,
-    );
-    if (!deletedLocal && !deletedCloud) {
+    if (!(await deleteEntry(String(req.params.id), req.userId!))) {
       return res
         .status(404)
         .json({ status: "error", message: "Entry not found" });
@@ -323,7 +295,7 @@ router.get("/password/:id", protect, async (req, res) => {
         .status(400)
         .json({ status: "error", message: "Master Key header is required" });
     }
-    const entry = await findCachedEntry(String(req.params.id), req.userId!);
+    const entry = await findEntry(String(req.params.id), req.userId!);
     if (!entry) {
       return res
         .status(404)
@@ -337,29 +309,15 @@ router.get("/password/:id", protect, async (req, res) => {
   }
 });
 
-/**
- * Push SQLite → MongoDB, then pull MongoDB → SQLite.
- * Keeps durable cloud copy in sync while refreshing the fast local cache.
- */
+/** The database is the only store, so a sync just reports its current state. */
 router.post("/sync", protect, async (req, res) => {
   try {
-    const userId = req.userId!;
-    const localEntries = VaultStore.listByUser(userId);
-
-    let pushed = 0;
-    for (const entry of localEntries) {
-      await upsertMongoEntry(entry);
-      pushed += 1;
-    }
-
-    const cloudEntries = await listMongoEntries(userId);
-    VaultStore.replaceAllForUser(userId, cloudEntries);
-
+    const entries = await listEntries(req.userId!);
     res.json({
       status: "success",
-      message: "Sync complete",
-      pushed,
-      pulled: cloudEntries.length,
+      message: "Vault is up to date",
+      pushed: 0,
+      pulled: entries.length,
       lastSyncTime: new Date().toISOString(),
     });
   } catch (error) {
@@ -379,6 +337,12 @@ router.get("/check-master-key", protect, async (req, res) => {
     let entry = await MasterKeyEntry.findOne({ userId: req.userId });
 
     if (!entry) {
+      if (masterKey.length < 8) {
+        return res.status(400).json({
+          status: "error",
+          message: "Master key must be at least 8 characters.",
+        });
+      }
       const encrypted = encryptText(MASTER_KEY_VERIFY, masterKey);
       entry = await MasterKeyEntry.create({
         userId: req.userId,
@@ -432,7 +396,11 @@ router.get("/master-key-status", protect, async (req, res) => {
 
 router.post("/update-master-key", protect, async (req, res) => {
   const { oldMasterKey, newMasterKey } = req.body || {};
-  if (!oldMasterKey || !newMasterKey) {
+  if (
+    typeof oldMasterKey !== "string" ||
+    typeof newMasterKey !== "string" ||
+    !oldMasterKey
+  ) {
     return res.status(400).json({
       status: "error",
       message: "Current master key and new master key are required.",
@@ -445,58 +413,67 @@ router.post("/update-master-key", protect, async (req, res) => {
     });
   }
   try {
-    const entry = await MasterKeyEntry.findOne({ userId: req.userId });
-    if (!entry) {
-      const encrypted = encryptText(MASTER_KEY_VERIFY, newMasterKey);
-      await MasterKeyEntry.create({
-        userId: req.userId,
-        masterkeyencrypt: encrypted,
-      });
-      return res.json({
-        status: "success",
-        message: "Master key set up successfully.",
+    const userId = req.userId!;
+    const verifier = await MasterKeyEntry.findOne({ userId });
+    if (!verifier) {
+      return res.status(400).json({
+        status: "error",
+        message: "No Master Key is set yet. Unlock the vault to create one.",
       });
     }
-
-    try {
-      const decrypted = decryptText(entry.masterkeyencrypt!, oldMasterKey);
-      if (decrypted !== MASTER_KEY_VERIFY) {
-        return res.status(400).json({
-          status: "error",
-          message: "Incorrect current Master Key.",
-        });
-      }
-    } catch {
+    if (!matchesVerifier(verifier.masterkeyencrypt, oldMasterKey)) {
       return res.status(400).json({
         status: "error",
         message: "Incorrect current Master Key.",
       });
     }
 
-    const entries = VaultStore.listByUser(req.userId!);
-    for (const vaultEntry of entries) {
-      try {
-        const decryptedPassword = decryptText(
-          vaultEntry.password,
-          oldMasterKey,
-        );
-        const patch: Parameters<typeof VaultStore.update>[2] = {
-          password: encryptText(decryptedPassword, newMasterKey),
-        };
-        if (vaultEntry.cardDetails) {
-          const cardPlain = decryptText(vaultEntry.cardDetails, oldMasterKey);
-          patch.cardDetails = encryptText(cardPlain, newMasterKey);
+    // All or nothing. Changing the verifier while an entry still uses the old
+    // key would make that entry unreadable forever.
+    const unreadable: string[] = [];
+    await mongoose.connection.transaction(async (session) => {
+      unreadable.length = 0;
+      const patches: { id: string; patch: VaultEntryPatch }[] = [];
+      for (const item of await listEntries(userId, session)) {
+        try {
+          patches.push({
+            id: item._id,
+            patch: {
+              password: encryptText(
+                decryptText(item.password, oldMasterKey),
+                newMasterKey,
+              ),
+              ...(item.cardDetails && {
+                cardDetails: encryptText(
+                  decryptText(item.cardDetails, oldMasterKey),
+                  newMasterKey,
+                ),
+              }),
+            },
+          });
+        } catch {
+          unreadable.push(item.title);
         }
-        const updated = VaultStore.update(vaultEntry._id, req.userId!, patch);
-        if (updated) await upsertMongoEntry(updated);
-      } catch (err) {
-        console.error(`Error re-encrypting entry ${vaultEntry._id}:`, err);
       }
+      if (unreadable.length > 0) return;
+      for (const { id, patch } of patches) {
+        if (!(await updateEntry(id, userId, patch, session))) {
+          throw new Error("An entry changed during the update. Try again.");
+        }
+      }
+      await MasterKeyEntry.updateOne(
+        { _id: verifier._id },
+        { masterkeyencrypt: encryptText(MASTER_KEY_VERIFY, newMasterKey) },
+        { session },
+      );
+    });
+
+    if (unreadable.length > 0) {
+      return res.status(409).json({
+        status: "error",
+        message: `Master key not changed. These items cannot be decrypted with the current key: ${unreadable.join(", ")}. Re-enter their passwords or delete them, then try again.`,
+      });
     }
-
-    entry.masterkeyencrypt = encryptText(MASTER_KEY_VERIFY, newMasterKey);
-    await entry.save();
-
     res.json({ status: "success", message: "Master key updated successfully." });
   } catch (error) {
     console.error("Update master key error:", error);

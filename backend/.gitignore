@@ -31,12 +31,8 @@ pnpm-debug.*
 coverage/
 .nyc_output/
 
-# local SQLite vault (encrypted secrets)
-data/
-*.sqlite
-*.sqlite-shm
-*.sqlite-wal
 
 # Cloudflare Wrangler
 .wrangler/
 .dev.vars
+!.dev.vars.example

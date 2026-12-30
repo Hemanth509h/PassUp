@@ -1,4 +1,25 @@
 import crypto from "crypto";
+import type { Request } from "express";
+
+/** Known text, encrypted with the Master Key, used to check the key later. */
+export const MASTER_KEY_VERIFY = "Pass-up@2026";
+
+/** Master Key arrives only via request header — never read from or written to DB. */
+export const getMasterKey = (req: Request): string | undefined => {
+  const value = req.headers["x-master-key"];
+  return typeof value === "string" ? value : undefined;
+};
+
+export function matchesVerifier(
+  verifier: string | undefined,
+  masterKey: string,
+): boolean {
+  try {
+    return decryptText(verifier!, masterKey) === MASTER_KEY_VERIFY;
+  } catch {
+    return false;
+  }
+}
 
 export function encryptText(text: string, masterKey: string): string {
   const salt = crypto.randomBytes(16);

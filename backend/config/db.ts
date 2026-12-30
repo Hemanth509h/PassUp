@@ -1,22 +1,22 @@
 import mongoose from "mongoose";
 
-const connectDB = async () => {
-  const MONGODB_URI = process.env.MONGODB_URI;
-  if (!MONGODB_URI) {
-    console.warn(
-      "Warning: MONGODB_URI is not defined in the environment variables.",
-    );
-    return;
-  }
-  try {
-    await mongoose.connect(MONGODB_URI, {
-      serverSelectionTimeoutMS: 15000,
-    });
-    console.log("Successfully connected to MongoDB Atlas.");
-  } catch (error) {
-    console.error("MongoDB Atlas connection error:", error);
-    throw error;
-  }
-};
+let connecting: Promise<unknown> | undefined;
 
-export default connectDB;
+/** Connect on first use and share the connection between requests. */
+export async function connectDatabase(): Promise<void> {
+  if (mongoose.connection.readyState === 1) return;
+  if (!connecting) {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) throw new Error("MONGODB_URI is not set.");
+    connecting = mongoose
+      .connect(uri, { maxPoolSize: 5, serverSelectionTimeoutMS: 10_000 })
+      .finally(() => {
+        connecting = undefined;
+      });
+  }
+  await connecting;
+}
+
+export async function disconnectDatabase(): Promise<void> {
+  await mongoose.disconnect();
+}

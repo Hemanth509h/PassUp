@@ -2,21 +2,21 @@ import mongoose, { Document, Model, Schema, Types } from "mongoose";
 
 export { default as User } from "./User.js";
 export type { IUser } from "./User.js";
-export { VaultStore } from "./VaultStore.js";
-export type { VaultCategory, VaultEntryRecord } from "./VaultStore.js";
+export type { VaultCategory, VaultEntryRecord } from "./types.js";
 export {
   VaultEntry,
-  upsertMongoEntry,
-  deleteMongoEntry,
-  deleteAllMongoEntries,
-  listMongoEntries,
-  mongoDocToRecord,
+  createEntry,
+  deleteAllEntries,
+  deleteEntry,
+  findEntry,
+  listEntries,
+  updateEntry,
 } from "./MongoVault.js";
 export type { IVaultEntry } from "./MongoVault.js";
 
 /**
  * Master Key verifier only — stores ciphertext of a known challenge string.
- * The Master Key itself is NEVER persisted in MongoDB or SQLite.
+ * The Master Key itself is NEVER persisted in the database.
  */
 export interface IMasterKeyEntry extends Document {
   userId: Types.ObjectId;

@@ -1,11 +1,14 @@
 import crypto from "crypto";
-import mongoose, { Model, Schema, Types } from "mongoose";
+import mongoose, { ClientSession, Model, Schema, Types } from "mongoose";
 
-import type { VaultCategory, VaultEntryRecord } from "./VaultStore.js";
+import type {
+  CreateVaultEntryInput,
+  VaultCategory,
+  VaultEntryRecord,
+} from "./types.js";
 
 /**
- * Durable cloud copy of vault entries (ciphertext only).
- * SQLite is the fast local cache; MongoDB is the durable store.
+ * Vault entries. Passwords and card details are stored as ciphertext.
  * Master Key is NEVER stored here.
  */
 export interface IVaultEntry {
@@ -63,86 +66,113 @@ export const VaultEntry: Model<IVaultEntry> =
   mongoose.models.VaultEntry ||
   mongoose.model<IVaultEntry>("VaultEntry", vaultEntrySchema);
 
-export function mongoDocToRecord(doc: IVaultEntry): VaultEntryRecord {
+const toIso = (value: unknown): string =>
+  value instanceof Date ? value.toISOString() : String(value ?? "");
+
+function toRecord(doc: any): VaultEntryRecord {
   return {
     _id: String(doc._id),
     userId: String(doc.userId),
-    entryID: doc.entryID,
+    entryID: doc.entryID ?? String(doc._id),
     title: doc.title,
-    category: doc.category,
-    url: doc.url,
-    username: doc.username,
-    email: doc.email,
+    category: doc.category ?? "login",
+    url: doc.url ?? undefined,
+    username: doc.username ?? undefined,
+    email: doc.email ?? undefined,
     group: doc.group ?? undefined,
     password: doc.password,
-    notes: doc.notes,
-    tags: doc.tags || [],
-    strength: doc.strength,
+    notes: doc.notes ?? undefined,
+    tags: doc.tags ?? [],
+    strength: doc.strength ?? undefined,
     favorite: Boolean(doc.favorite),
-    cardDetails: doc.cardDetails,
-    createdAt:
-      doc.createdAt instanceof Date
-        ? doc.createdAt.toISOString()
-        : String(doc.createdAt),
-    updatedAt:
-      doc.updatedAt instanceof Date
-        ? doc.updatedAt.toISOString()
-        : String(doc.updatedAt),
+    cardDetails: doc.cardDetails ?? undefined,
+    createdAt: toIso(doc.createdAt),
+    updatedAt: toIso(doc.updatedAt),
   };
 }
 
 /**
- * Match on (userId, entryID) — the stable logical key — not _id.
- * Entries created before the SQLite migration have ObjectId _ids in Mongo, so
- * an _id match misses them and the upsert tries to insert a second copy,
- * failing with E11000 duplicate key on entryID.
+ * Older entries have an ObjectId _id and newer ones a UUID string. The schema
+ * casts _id to a string, which never matches an ObjectId, so single-entry
+ * lookups go to the driver directly and accept both forms.
  */
-export async function upsertMongoEntry(record: VaultEntryRecord): Promise<void> {
-  await VaultEntry.findOneAndUpdate(
-    { userId: record.userId, entryID: record.entryID },
-    {
-      $setOnInsert: { _id: record._id },
-      $set: {
-        title: record.title,
-        category: record.category,
-        url: record.url,
-        username: record.username,
-        email: record.email,
-        group: record.group ?? null,
-        password: record.password,
-        notes: record.notes,
-        tags: record.tags || [],
-        strength: record.strength,
-        favorite: Boolean(record.favorite),
-        cardDetails: record.cardDetails,
-        createdAt: new Date(record.createdAt),
-        updatedAt: new Date(record.updatedAt),
-      },
-    },
-    { upsert: true, new: true, setDefaultsOnInsert: true, timestamps: false },
-  );
+function entryFilter(id: string, userId: string) {
+  const ids: unknown[] = [id];
+  if (/^[0-9a-f]{24}$/i.test(id)) ids.push(new Types.ObjectId(id));
+  return { _id: { $in: ids }, userId: new Types.ObjectId(userId) } as any;
 }
 
-export async function deleteMongoEntry(
+export async function listEntries(
+  userId: string,
+  session?: ClientSession,
+): Promise<VaultEntryRecord[]> {
+  const docs = await VaultEntry.find({ userId })
+    .session(session ?? null)
+    .sort({ createdAt: -1 })
+    .lean();
+  return docs.map(toRecord);
+}
+
+export async function findEntry(
   id: string,
   userId: string,
-  entryID?: string,
-): Promise<boolean> {
-  const result = await VaultEntry.deleteOne({
-    userId,
-    $or: entryID ? [{ _id: id }, { entryID }] : [{ _id: id }],
+): Promise<VaultEntryRecord | null> {
+  const doc = await VaultEntry.collection.findOne(entryFilter(id, userId));
+  return doc ? toRecord(doc) : null;
+}
+
+export async function createEntry(
+  input: CreateVaultEntryInput,
+): Promise<VaultEntryRecord> {
+  const doc = await VaultEntry.create({
+    ...input,
+    _id: crypto.randomUUID(),
+    entryID: input.entryID || crypto.randomUUID(),
   });
+  return toRecord(doc.toObject());
+}
+
+export type VaultEntryPatch = Partial<{
+  title: string;
+  category: VaultCategory;
+  url: string | null;
+  username: string | null;
+  email: string | null;
+  group: string | null;
+  password: string;
+  notes: string | null;
+  tags: string[];
+  strength: string | null;
+  favorite: boolean;
+  cardDetails: string | null;
+}>;
+
+export async function updateEntry(
+  id: string,
+  userId: string,
+  patch: VaultEntryPatch,
+  session?: ClientSession,
+): Promise<VaultEntryRecord | null> {
+  const doc = await VaultEntry.collection.findOneAndUpdate(
+    entryFilter(id, userId),
+    { $set: { ...patch, updatedAt: new Date() } },
+    { returnDocument: "after", session },
+  );
+  return doc ? toRecord(doc) : null;
+}
+
+export async function deleteEntry(
+  id: string,
+  userId: string,
+): Promise<boolean> {
+  const result = await VaultEntry.collection.deleteOne(entryFilter(id, userId));
   return result.deletedCount > 0;
 }
 
-export async function deleteAllMongoEntries(userId: string): Promise<number> {
-  const result = await VaultEntry.deleteMany({ userId });
-  return result.deletedCount || 0;
-}
-
-export async function listMongoEntries(
+export async function deleteAllEntries(
   userId: string,
-): Promise<VaultEntryRecord[]> {
-  const docs = await VaultEntry.find({ userId }).sort({ createdAt: -1 });
-  return docs.map(mongoDocToRecord);
+  session?: ClientSession,
+): Promise<number> {
+  const result = await VaultEntry.deleteMany({ userId }, { session });
+  return result.deletedCount || 0;
 }

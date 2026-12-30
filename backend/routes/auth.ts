@@ -24,13 +24,16 @@ router.post("/register", async (req, res) => {
       .status(400)
       .json({ message: "Email and password are required." });
   }
-  if (String(password).length < 8) {
+  if (typeof password !== "string" || password.length < 8) {
     return res
       .status(400)
       .json({ message: "Password must be at least 8 characters." });
   }
   try {
     const normalizedEmail = String(email).toLowerCase().trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ message: "Enter a valid email address." });
+    }
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
       return res.status(409).json({ message: "An account with this email already exists." });
@@ -38,7 +41,7 @@ router.post("/register", async (req, res) => {
     const user = await User.create({
       email: normalizedEmail,
       password,
-      name: name?.trim() || normalizedEmail.split("@")[0],
+      name: (typeof name === "string" && name.trim()) || normalizedEmail.split("@")[0],
     });
     res.status(201).json({
       token: generateToken(user._id),
@@ -50,7 +53,7 @@ router.post("/register", async (req, res) => {
 });
 
 router.post("/login", async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
   if (!email || !password)
     return res
       .status(400)
@@ -71,24 +74,17 @@ router.post("/logout", (_req, res) =>
   res.json({ message: "Logged out successfully." }),
 );
 
-router.post("/forgot-password", async (req, res) => {
-  if (!req.body.email)
-    return res.status(400).json({ message: "Email is required." });
-  try {
-    await User.findOne({ email: req.body.email });
-    res.json({
-      message:
-        "If an account exists for this email, password reset instructions will be sent.",
-    });
-  } catch (error) {
-    res.status(500).json({ message: errorMessage(error) });
-  }
+router.post("/forgot-password", (_req, res) => {
+  // No email provider is configured, so never claim that a message was sent.
+  res.status(501).json({
+    message: "Password reset by email is not available yet.",
+  });
 });
 
 router.get("/me", protect, (req, res) => res.json(userPayload(req.user!)));
 
 router.patch("/profile", protect, async (req, res) => {
-  const { name, password, currentPassword, email } = req.body;
+  const { name, password, currentPassword, email } = req.body || {};
   try {
     const user = await User.findById(req.user!._id);
     if (!user) return res.status(404).json({ message: "User not found." });
@@ -128,6 +124,10 @@ router.patch("/profile", protect, async (req, res) => {
         return res
           .status(401)
           .json({ message: "Current password is incorrect." });
+      if (typeof password !== "string" || password.length < 8)
+        return res
+          .status(400)
+          .json({ message: "Password must be at least 8 characters." });
       user.password = password;
     }
     await user.save();
