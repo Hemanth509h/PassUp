@@ -35,7 +35,7 @@ export default function Index() {
       <PassUpLogo size="lg" />
       <View style={styles.brandBlock}>
         <Text style={styles.brand}>PassUp</Text>
-        <Text style={styles.tagline}>Zero-knowledge encrypted vault</Text>
+        <Text style={styles.tagline}>Your encrypted password vault</Text>
       </View>
 
       <View style={styles.statusRow}>

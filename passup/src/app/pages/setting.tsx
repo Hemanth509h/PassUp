@@ -55,6 +55,7 @@ import {
 } from "../../apis/apis";
 import { useVault } from "../../context/VaultContext";
 import { colors, radii, spacing } from "../../theme";
+import { pickBackup, shareBackup } from "../../utils/backup";
 
 export interface SettingsViewProps {
   authUser?: AuthUser | null;
@@ -74,7 +75,6 @@ export interface SettingsViewProps {
   onChangeMasterKey?: (currentKey: string, newKey: string) => Promise<boolean>;
 
   onExportBackup?: () => void;
-  onImportBackup?: (fileUri: string) => Promise<void>;
 
   onResetVault?: () => void;
   onLockVault?: () => void;
@@ -104,7 +104,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeMasterKey: propOnChangeMasterKey,
 
   onExportBackup: propOnExportBackup,
-  onImportBackup: propOnImportBackup,
 
   onResetVault: propOnResetVault,
   onLockVault: propOnLockVault,
@@ -262,7 +261,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           await vault.refreshEntries();
         }
         setServerStatusMessage(
-          `Synced — pushed ${result.pushed ?? 0}, pulled ${result.pulled ?? 0}`
+          `Vault is up to date — ${result.pulled ?? 0} items`
         );
       }
 
@@ -516,56 +515,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       propOnExportBackup();
       return;
     }
-    if (!vault.isUnlocked) {
-      Alert.alert("Vault Locked", "Unlock the vault before exporting a backup.");
-      return;
-    }
     try {
-      const payload = {
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        items: vault.items,
-      };
-      await AsyncStorage.setItem(
-        "passup_last_backup",
-        JSON.stringify(payload)
-      );
-      Alert.alert(
-        "Export Backup",
-        `Saved encrypted backup snapshot of ${vault.items.length} items on this device.`,
-        [{ text: "OK" }]
-      );
+      await shareBackup(await vaultApi.getBackup());
     } catch (error: any) {
       Alert.alert("Export failed", error?.message || "Could not export backup.");
     }
   };
 
-  const handleImportBackup = () => {
-    if (propOnImportBackup) {
+  const handleImportBackup = async () => {
+    if (!vault.isUnlocked || !vault.masterKey) {
+      Alert.alert("Vault Locked", "Unlock the vault before restoring a backup.");
+      return;
+    }
+    try {
+      const backup = await pickBackup();
+      if (!backup) return;
+      const result = await vaultApi.restoreBackup(backup, vault.masterKey);
+      await vault.refreshEntries();
       Alert.alert(
-        "Import Backup",
-        "Select your backup file to restore credentials.",
-        [
-          { text: "Cancel", style: "cancel" },
-          {
-            text: "Select",
-            onPress: () => propOnImportBackup(""),
-          },
-        ]
+        "Backup restored",
+        `${result.restored} items added, ${result.skipped} were already in your vault.`
       );
-    } else {
-      Alert.alert(
-        "Import Backup",
-        "Backup file import is ready. Select an encrypted JSON backup to restore.",
-        [{ text: "OK" }]
-      );
+    } catch (error: any) {
+      Alert.alert("Restore failed", error?.message || "Could not read this backup.");
     }
   };
 
   const handleResetVault = () => {
     Alert.alert(
-      "Reset Vault",
-      "This will permanently delete your vault data from device storage.",
+      "Reset this device",
+      "This signs you out and clears PassUp's data on this device. Your vault stays on the server.",
       [
         {
           text: "Cancel",
@@ -580,6 +559,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             } else {
               try {
                 await vault.forgetBiometricKey();
+                await clearToken();
                 await AsyncStorage.clear();
               } catch {}
               router.replace("/pages/login");

@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
+import { AppState } from 'react-native';
 
 import { vaultApi } from '../apis/apis';
 import {
@@ -141,17 +142,17 @@ function analyzeSecurity(items: VaultItem[]): SecurityIssue[] {
   const passwordMap = new Map<string, string[]>();
 
   for (const item of items) {
+    // A card number or a note is not a password, so it cannot be weak.
+    if (item.category !== 'login' && item.category !== 'api_key') continue;
     if (!item.password) {
-      if (item.category === 'login' || item.category === 'api_key') {
-        issues.push({
-          id: `${item.id}-empty`,
-          entryId: item.id,
-          title: item.title,
-          type: 'no_password',
-          severity: 'high',
-          message: 'Missing password',
-        });
-      }
+      issues.push({
+        id: `${item.id}-empty`,
+        entryId: item.id,
+        title: item.title,
+        type: 'no_password',
+        severity: 'high',
+        message: 'Missing password',
+      });
       continue;
     }
 
@@ -203,9 +204,14 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(false);
   const [hasMasterKey, setHasMasterKey] = useState<boolean | null>(null);
   const [masterKey, setMasterKey] = useState<string | null>(null);
-  const [autoLockSecondsLeft, setAutoLockSecondsLeft] = useState<number | null>(
-    null,
-  );
+  const [autoLockSecondsLeft, setSecondsLeft] = useState<number | null>(null);
+  // Timers pause while the app is in the background, so the clock decides.
+  const autoLockDeadline = useRef<number | null>(null);
+  const setAutoLockSecondsLeft = useCallback((seconds: number | null) => {
+    autoLockDeadline.current =
+      seconds === null ? null : Date.now() + seconds * 1000;
+    setSecondsLeft(seconds);
+  }, []);
   const [preferences, setPreferences] =
     useState<VaultPreferences>(DEFAULT_PREFERENCES);
   const [error, setError] = useState<string | null>(null);
@@ -227,6 +233,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
         }
       })
       .catch(() => {});
+
+    // Older versions saved every password here in plain text as a "backup".
+    AsyncStorage.removeItem('passup_last_backup').catch(() => {});
 
     getBiometricSupport().then(setBiometricSupport);
     AsyncStorage.getItem(BIOMETRIC_SAVED_KEY)
@@ -266,12 +275,12 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     setMasterKey(null);
     setAutoLockSecondsLeft(null);
     void loadLockedPreview();
-  }, [loadLockedPreview]);
+  }, [loadLockedPreview, setAutoLockSecondsLeft]);
 
   const extendAutoLock = useCallback(() => {
     const seconds = autoLockToSeconds(preferences.autoLockMinutes);
     setAutoLockSecondsLeft(seconds);
-  }, [preferences.autoLockMinutes]);
+  }, [preferences.autoLockMinutes, setAutoLockSecondsLeft]);
 
   const refreshEntries = useCallback(async () => {
     setIsLoading(true);
@@ -358,6 +367,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       biometricSupport.available,
       biometricKeySaved,
       storeBiometricKey,
+      setAutoLockSecondsLeft,
     ],
   );
 
@@ -395,12 +405,20 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       lock();
       return;
     }
-    const timer = setInterval(() => {
-      setAutoLockSecondsLeft((prev) =>
-        prev === null ? null : Math.max(prev - 1, 0),
+    const tick = () => {
+      if (autoLockDeadline.current === null) return;
+      setSecondsLeft(
+        Math.max(Math.ceil((autoLockDeadline.current - Date.now()) / 1000), 0),
       );
-    }, 1000);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(tick, 1000);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') tick();
+    });
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
   }, [isUnlocked, autoLockSecondsLeft, lock]);
 
   const createItem = useCallback(
@@ -637,7 +655,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     if (isUnlocked) {
       setAutoLockSecondsLeft(autoLockToSeconds(prefs.autoLockMinutes));
     }
-  }, [isUnlocked]);
+  }, [isUnlocked, setAutoLockSecondsLeft]);
 
   const setBiometricsEnabled = useCallback(
     async (enabled: boolean) => {

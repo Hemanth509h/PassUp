@@ -31,15 +31,19 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [isRegistering, setIsRegistering] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleSubmit = async () => {
     const trimmedEmail = email.trim();
-    const trimmedPassword = password.trim();
 
-    if (!trimmedEmail || !trimmedPassword) {
+    if (!trimmedEmail || !password.trim()) {
       setErrorMessage('Email and password are required.');
+      return;
+    }
+    if (isRegistering && password.length < 8) {
+      setErrorMessage('Password must be at least 8 characters.');
       return;
     }
 
@@ -49,10 +53,9 @@ export default function LoginScreen() {
     setErrorMessage(null);
 
     try {
-      await authApi.login({
-        email: trimmedEmail,
-        password: trimmedPassword,
-      });
+      const credentials = { email: trimmedEmail, password };
+      if (isRegistering) await authApi.register(credentials);
+      else await authApi.login(credentials);
       router.replace('/pages/mainpage');
     } catch (error: any) {
       setErrorMessage(error?.message || 'Invalid email or password.');
@@ -95,7 +98,9 @@ export default function LoginScreen() {
           </View>
 
           <Text style={styles.brand}>PassUp</Text>
-          <Text style={styles.title}>Sign in to your vault</Text>
+          <Text style={styles.title}>
+            {isRegistering ? 'Create your account' : 'Sign in to your vault'}
+          </Text>
           <Text style={styles.description}>
             Authenticate your account, then unlock encrypted passwords with your
             Master Key.
@@ -177,20 +182,38 @@ export default function LoginScreen() {
               {isLoading ? (
                 <>
                   <ActivityIndicator size="small" color={colors.text} />
-                  <Text style={styles.loginButtonText}>Signing in…</Text>
+                  <Text style={styles.loginButtonText}>Please wait…</Text>
                 </>
               ) : (
                 <>
-                  <Text style={styles.loginButtonText}>Sign in to vault</Text>
+                  <Text style={styles.loginButtonText}>
+                    {isRegistering ? 'Create account' : 'Sign in to vault'}
+                  </Text>
                   <ArrowRight size={16} color={colors.text} />
                 </>
               )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.7}
+              disabled={isLoading}
+              onPress={() => {
+                setIsRegistering((value) => !value);
+                setErrorMessage(null);
+              }}
+              style={styles.switchButton}
+            >
+              <Text style={styles.switchText}>
+                {isRegistering
+                  ? 'Already have an account? Sign in'
+                  : 'New to PassUp? Create an account'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
 
         <Text style={styles.footerText}>
-          End-to-end encrypted · Master Key never stored as plaintext
+          Passwords encrypted with AES-256-GCM · Master Key is never stored
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -359,6 +382,15 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 13,
     fontWeight: '700',
+  },
+  switchButton: {
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
+  switchText: {
+    color: colors.accent,
+    fontSize: 13,
+    fontWeight: '600',
   },
   footerText: {
     color: colors.textDim,

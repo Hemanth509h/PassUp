@@ -1,4 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+
 import type {
   CreateVaultItemInput,
   ItemCategory,
@@ -10,19 +13,33 @@ const TOKEN_KEY = 'passup_auth_token';
 const USER_KEY = 'passup_auth_user';
 
 export const API_BASE_URL = (
-  process.env.EXPO_PUBLIC_API_URL || ''
+  process.env.EXPO_PUBLIC_API_URL ||
+  'https://passup-backend-worker.hemanth509.workers.dev'
 ).replace(/\/$/, '');
 
-export async function getBaseUrl(): Promise<string> {
-  return API_BASE_URL;
-}
+const REQUEST_TIMEOUT_MS = 30_000;
 
+/** The login token lives in the Keychain / Keystore. Web has no equivalent. */
 export async function saveToken(token: string): Promise<void> {
-  await AsyncStorage.setItem(TOKEN_KEY, token);
+  if (Platform.OS === 'web') await AsyncStorage.setItem(TOKEN_KEY, token);
+  else await SecureStore.setItemAsync(TOKEN_KEY, token);
 }
 
 export async function getToken(): Promise<string | null> {
-  return AsyncStorage.getItem(TOKEN_KEY);
+  if (Platform.OS === 'web') return AsyncStorage.getItem(TOKEN_KEY);
+  try {
+    const token = await SecureStore.getItemAsync(TOKEN_KEY);
+    if (token) return token;
+  } catch {
+    // Unreadable (e.g. restored from another device): sign in again.
+  }
+  // Move the token that older versions kept in plain storage.
+  const legacy = await AsyncStorage.getItem(TOKEN_KEY);
+  if (legacy) {
+    await saveToken(legacy);
+    await AsyncStorage.removeItem(TOKEN_KEY);
+  }
+  return legacy;
 }
 
 export async function saveUser(user: any): Promise<void> {
@@ -45,8 +62,23 @@ export async function clearUser(): Promise<void> {
 
 export async function clearToken(): Promise<void> {
   await AsyncStorage.removeItem(TOKEN_KEY);
+  if (Platform.OS !== 'web') await SecureStore.deleteItemAsync(TOKEN_KEY);
   await AsyncStorage.removeItem(USER_KEY);
 }
+
+let onSessionExpired: (() => void) | null = null;
+
+/** Called when the server no longer accepts the login token. */
+export function setSessionExpiredHandler(handler: (() => void) | null): void {
+  onSessionExpired = handler;
+}
+
+/** /profile also answers 401 for a wrong current password, so check the text. */
+const SESSION_ERRORS = [
+  'Not authenticated.',
+  'Invalid or expired token.',
+  'User not found.',
+];
 
 export async function getAuthHeader(): Promise<Record<string, string>> {
   const token = await getToken();
@@ -57,10 +89,6 @@ async function apiFetch(
   path: string,
   options: RequestInit & { masterKey?: string } = {},
 ) {
-  const baseUrl = await getBaseUrl();
-  if (!baseUrl) {
-    throw new Error('API URL is not configured (EXPO_PUBLIC_API_URL).');
-  }
   const authHeader = await getAuthHeader();
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -74,16 +102,33 @@ async function apiFetch(
   }
 
   const { masterKey: _mk, ...fetchOptions } = options;
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...fetchOptions,
-    headers,
-  });
-
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let response: Response;
   let data: any = null;
   try {
-    data = await response.json();
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...fetchOptions,
+      headers,
+      signal: controller.signal,
+    });
+    data = await response.json().catch(() => null);
   } catch {
-    data = null;
+    throw new Error(
+      'Could not reach the server. Check your connection and try again.',
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (
+    response.status === 401 &&
+    authHeader.Authorization &&
+    SESSION_ERRORS.includes(data?.message)
+  ) {
+    await clearToken();
+    onSessionExpired?.();
+    throw new Error('Your session has expired. Sign in again.');
   }
 
   if (!response.ok) {
@@ -133,6 +178,16 @@ function mapEntryToVaultItem(entry: any): VaultItem {
 export const authApi = {
   async login(credentials: { email: string; password: string }) {
     const data = await apiFetch('/login', {
+      method: 'POST',
+      body: JSON.stringify(credentials),
+    });
+    if (data.token) await saveToken(data.token);
+    if (data.user) await saveUser(data.user);
+    return data;
+  },
+
+  async register(credentials: { email: string; password: string }) {
+    const data = await apiFetch('/register', {
       method: 'POST',
       body: JSON.stringify(credentials),
     });
@@ -243,6 +298,22 @@ export const vaultApi = {
   async getPassword(id: string, masterKey: string): Promise<string> {
     const data = await apiFetch(`/password/${id}`, { masterKey });
     return data.data;
+  },
+
+  /** Passwords and card details in the backup are still encrypted. */
+  async getBackup(): Promise<unknown> {
+    return (await apiFetch('/backup')).backup;
+  },
+
+  async restoreBackup(
+    backup: unknown,
+    masterKey: string,
+  ): Promise<{ restored: number; skipped: number }> {
+    return apiFetch('/backup/restore', {
+      method: 'POST',
+      masterKey,
+      body: JSON.stringify({ backup }),
+    });
   },
 
   async sync() {

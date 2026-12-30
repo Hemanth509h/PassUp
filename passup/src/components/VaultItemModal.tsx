@@ -242,15 +242,18 @@ export function VaultItemModal({
       return;
     }
 
+    // When editing, send '' for a cleared field: the server leaves missing
+    // fields as they were.
+    const empty = initialItem ? '' : undefined;
     const input: CreateVaultItemInput = {
       title: form.title.trim(),
       category: form.category,
-      username: form.username.trim() || undefined,
-      email: form.email.trim() || undefined,
+      username: form.username.trim() || empty,
+      email: form.email.trim() || empty,
       password: form.password || undefined,
       group: formatGroupPath(form.group, form.subGroup),
-      url: form.url.trim() || undefined,
-      notes: form.notes.trim() || undefined,
+      url: form.url.trim() || empty,
+      notes: form.notes.trim() || empty,
       favorite: form.favorite,
     };
 
