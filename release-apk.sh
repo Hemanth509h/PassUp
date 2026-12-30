@@ -7,6 +7,10 @@
 # Before a new release, raise "version" and "android.versionCode" in
 # passup/app.json, then commit and push. Running it again for the same version
 # replaces the APK in that release.
+#
+# The APK is signed with the private key in ~/.android-keys (passup.jks and
+# passup.password). Back both files up and never commit them: without them,
+# installed apps cannot be updated. Set PASSUP_KEY_DIR to use another folder.
 set -euo pipefail
 
 REPO="Hemanth509h/PassUp"
@@ -14,6 +18,9 @@ OWNER="Hemanth509h"
 APK_NAME="passup.apk"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$ROOT/passup"
+KEY_DIR="${PASSUP_KEY_DIR:-$HOME/.android-keys}"
+KEYSTORE="$KEY_DIR/passup.jks"
+KEY_PASSWORD="$KEY_DIR/passup.password"
 
 install_packages() { npx --yes pnpm@10.34.10 install --frozen-lockfile; }
 
@@ -31,6 +38,11 @@ for tool in node npx java; do
 done
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 [ -d "$ANDROID_HOME" ] || fail "Android SDK not found. Set ANDROID_HOME."
+APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)"
+[ -n "$APKSIGNER" ] || fail "apksigner not found. Install the Android SDK build-tools."
+# Never fall back to Expo's default key: it is public.
+[ -f "$KEYSTORE" ] && [ -f "$KEY_PASSWORD" ] ||
+  fail "signing key not found in $KEY_DIR. Restore it from your backup."
 
 VERSION="$(node -p "require('$APP/app.json').expo.version")"
 TAG="v$VERSION"
@@ -59,7 +71,11 @@ npx expo prebuild --platform android --no-install
 
 mkdir -p "$ROOT/dist"
 APK="$ROOT/dist/$APK_NAME"
-cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+rm -f "$APK"
+"$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass "file:$KEY_PASSWORD" \
+  --out "$APK" android/app/build/outputs/apk/release/app-release.apk
+rm -f "$APK.idsig"
+"$APKSIGNER" verify "$APK"
 echo "==> Built $APK ($(du -h "$APK" | cut -f1))"
 if $BUILD_ONLY; then exit 0; fi
 

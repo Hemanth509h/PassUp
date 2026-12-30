@@ -57,6 +57,16 @@ cd android
 
 The APK is then in `android/app/build/outputs/apk/release/app-release.apk`.
 
+## Signing keys
+
+- **GigFinance** uses Expo's default key.
+- **PassUp** is signed by `release-apk.sh` with a private key in
+  `~/.android-keys`: `passup.jks` and `passup.password`. Back up both files
+  and never commit them. Without them, installed apps cannot be updated.
+
+A PassUp APK built by hand or with `expo run:android` has the default key, so
+it cannot be installed over a released one. Uninstall the other one first.
+
 ## Install on a phone
 
 Turn on USB debugging, connect the phone, then:
