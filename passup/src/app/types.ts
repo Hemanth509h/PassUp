@@ -93,7 +93,7 @@ export interface SecurityIssue {
   id: string;
   entryId: string;
   title: string;
-  type: 'weak' | 'reused' | 'old' | 'no_password';
+  type: 'weak' | 'reused' | 'old' | 'no_password' | 'breached';
   message: string;
   severity: 'low' | 'medium' | 'high';
 }

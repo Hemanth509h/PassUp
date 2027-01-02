@@ -80,6 +80,7 @@ export const Vaultpage: React.FC = () => {
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [groupDropdownOpen, setGroupDropdownOpen] = useState(false);
   const [groupByFolder, setGroupByFolder] = useState(true);
+  const [sortByName, setSortByName] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
     () => new Set(['']),
   );
@@ -146,7 +147,7 @@ export const Vaultpage: React.FC = () => {
   }, [items]);
 
   const filteredItems = useMemo(() => {
-    return items.filter((item) => {
+    const matches = items.filter((item) => {
       if (selectedCategory === 'favorites') {
         if (!item.favorite) return false;
       } else if (selectedCategory !== 'all') {
@@ -177,7 +178,11 @@ export const Vaultpage: React.FC = () => {
         item.notes?.toLowerCase().includes(q)
       );
     });
-  }, [items, selectedCategory, selectedGroup, searchQuery, isUnlocked]);
+    // The server sends newest first.
+    return sortByName
+      ? matches.sort((a, b) => a.title.localeCompare(b.title))
+      : matches;
+  }, [items, selectedCategory, selectedGroup, searchQuery, isUnlocked, sortByName]);
 
   const groupedSections = useMemo(() => {
     type SubBucket = { key: string; label: string; items: VaultItem[] };
@@ -698,6 +703,17 @@ export const Vaultpage: React.FC = () => {
               </Text>
             </Pressable>
           ) : null}
+
+          <Pressable
+            style={[styles.categoryButton, sortByName && styles.viewToggleActive]}
+            onPress={() => setSortByName((v) => !v)}
+          >
+            <Text
+              style={[styles.categoryText, sortByName && styles.viewToggleText]}
+            >
+              {sortByName ? 'A–Z' : 'Newest'}
+            </Text>
+          </Pressable>
 
           {isUnlocked ? (
             <Pressable

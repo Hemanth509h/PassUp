@@ -55,7 +55,8 @@ import {
 } from "../../apis/apis";
 import { useVault } from "../../context/VaultContext";
 import { colors, radii, spacing } from "../../theme";
-import { pickBackup, shareBackup } from "../../utils/backup";
+import { pickBackup, pickCsv, shareBackup } from "../../utils/backup";
+import { planImport, type ImportedLogin } from "../../utils/importCsv";
 
 export interface SettingsViewProps {
   authUser?: AuthUser | null;
@@ -541,6 +542,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const [isImporting, setIsImporting] = useState(false);
+
+  const runImport = async (logins: ImportedLogin[], session: number) => {
+    setIsImporting(true);
+    try {
+      const { added, failed } = await vault.importLogins(logins, session);
+      const left = logins.length - added - failed;
+      Alert.alert(
+        "Import finished",
+        `${added} logins added to the "Imported" group.` +
+          (failed ? ` ${failed} could not be saved.` : "") +
+          (left ? ` ${left} were not tried because the vault locked.` : "") +
+          " Now delete the CSV file: anyone can read the passwords in it.",
+      );
+    } catch (error: any) {
+      Alert.alert("Import failed", error?.message || "Could not import the file.");
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleImportCsv = async () => {
+    if (!vault.isUnlocked) {
+      Alert.alert("Vault Locked", "Unlock the vault before importing passwords.");
+      return;
+    }
+    // Taken now: the vault can lock while the picker or the question is open.
+    const session = vault.getLockCount();
+    try {
+      const text = await pickCsv();
+      if (text === null) return;
+      const plan = planImport(text, vault.items);
+      const skipped = [
+        plan.duplicates && `${plan.duplicates} already saved`,
+        plan.incomplete && `${plan.incomplete} without a username or password`,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const detail =
+        (skipped ? `Skipping ${skipped}. ` : "") +
+        (plan.notes ? `Notes on ${plan.notes} rows are not imported. ` : "");
+      if (plan.logins.length === 0) {
+        Alert.alert("Nothing to import", detail || "The file has no logins.");
+        return;
+      }
+      Alert.alert(`Import ${plan.logins.length} logins?`, detail || undefined, [
+        { text: "Cancel", style: "cancel" },
+        { text: "Import", onPress: () => void runImport(plan.logins, session) },
+      ]);
+    } catch (error: any) {
+      Alert.alert("Import failed", error?.message || "Could not read this file.");
+    }
+  };
+
   const handleResetVault = () => {
     Alert.alert(
       "Reset this device",
@@ -907,6 +962,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Pressable onPress={handleImportBackup} style={styles.backupButton}>
               <Upload size={15} color="#60a5fa" />
               <Text style={styles.backupText}>Import Backup</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.buttonRow}>
+            <Pressable
+              onPress={handleImportCsv}
+              disabled={isImporting}
+              style={styles.backupButton}
+            >
+              {isImporting ? (
+                <ActivityIndicator size="small" color="#60a5fa" />
+              ) : (
+                <Upload size={15} color="#60a5fa" />
+              )}
+              <Text style={styles.backupText}>
+                {isImporting ? "Importing…" : "Import browser passwords (CSV)"}
+              </Text>
             </Pressable>
           </View>
 

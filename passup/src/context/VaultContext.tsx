@@ -17,6 +17,8 @@ import {
   getGroupHierarchy,
   parseGroupPath,
 } from '../utils/groups';
+import { isStale } from '../utils/audit';
+import type { ImportedLogin } from '../utils/importCsv';
 import {
   clearBiometricMasterKey,
   getBiometricSupport,
@@ -120,6 +122,13 @@ type VaultContextValue = {
     input: Partial<CreateVaultItemInput>,
   ) => Promise<VaultItem>;
   deleteItem: (id: string) => Promise<void>;
+  /** Changes on every lock. Read it before starting an import. */
+  getLockCount: () => number;
+  /** Adds logins one by one; stops if the vault locks. */
+  importLogins: (
+    logins: ImportedLogin[],
+    session: number,
+  ) => Promise<{ added: number; failed: number }>;
   toggleFavorite: (id: string) => Promise<void>;
   assignGroup: (itemIds: string[], groupName: string) => Promise<void>;
   renameGroup: (oldName: string, newName: string) => Promise<void>;
@@ -166,6 +175,17 @@ function analyzeSecurity(items: VaultItem[]): SecurityIssue[] {
       !/[A-Z]/.test(pwd) ||
       !/[a-z]/.test(pwd) ||
       !/\d/.test(pwd);
+
+    if (isStale(item)) {
+      issues.push({
+        id: `${item.id}-old`,
+        entryId: item.id,
+        title: item.title,
+        type: 'old',
+        severity: 'low',
+        message: 'Not updated in over a year',
+      });
+    }
 
     if (weak) {
       issues.push({
@@ -221,6 +241,9 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   });
   const [biometricKeySaved, setBiometricKeySaved] = useState(false);
   const clipboardTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingClear = useRef<{ text: string; at: number } | null>(null);
+  // Goes up on every lock, so a long import knows to stop.
+  const lockCount = useRef(0);
 
   useEffect(() => {
     AsyncStorage.getItem(PREFS_STORAGE_KEY)
@@ -271,6 +294,7 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const lock = useCallback(() => {
+    lockCount.current += 1;
     setIsUnlocked(false);
     setMasterKey(null);
     setAutoLockSecondsLeft(null);
@@ -617,19 +641,87 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     [items, batchUpdateItemGroup],
   );
 
+  /**
+   * Empties the clipboard once its time is up. Timers pause in the background,
+   * so this also runs when the app comes back.
+   */
+  const clearClipboardIfDue = useCallback(async () => {
+    const pending = pendingClear.current;
+    if (!pending || Date.now() < pending.at) return;
+    try {
+      // Only the front app can read the clipboard. There, leave alone anything
+      // the user copied afterwards.
+      if (AppState.currentState === 'active') {
+        // An empty read can just mean the window has no focus yet, so only
+        // different text counts as a newer copy.
+        const current = await Clipboard.getStringAsync();
+        if (current && current !== pending.text) {
+          pendingClear.current = null;
+          return;
+        }
+      }
+      await Clipboard.setStringAsync('');
+      // From the background the write may be ignored: check again on return.
+      if (AppState.currentState === 'active') pendingClear.current = null;
+    } catch {
+      // Tried again the next time the app comes forward.
+    }
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void clearClipboardIfDue();
+    });
+    return () => subscription.remove();
+  }, [clearClipboardIfDue]);
+
   const copyText = useCallback(
     async (text: string, _label?: string) => {
       await Clipboard.setStringAsync(text);
       if (clipboardTimer.current) clearTimeout(clipboardTimer.current);
       const clearAfter = preferences.clipboardClearSeconds;
+      pendingClear.current =
+        clearAfter > 0 ? { text, at: Date.now() + clearAfter * 1000 } : null;
       if (clearAfter > 0) {
-        clipboardTimer.current = setTimeout(() => {
-          Clipboard.setStringAsync('').catch(() => {});
-        }, clearAfter * 1000);
+        clipboardTimer.current = setTimeout(
+          () => void clearClipboardIfDue(),
+          clearAfter * 1000,
+        );
       }
       extendAutoLock();
     },
-    [preferences.clipboardClearSeconds, extendAutoLock],
+    [preferences.clipboardClearSeconds, extendAutoLock, clearClipboardIfDue],
+  );
+
+  const getLockCount = useCallback(() => lockCount.current, []);
+
+  const importLogins = useCallback(
+    async (logins: ImportedLogin[], session: number) => {
+      if (!masterKey || lockCount.current !== session) {
+        throw new Error('The vault locked. Unlock it and import again.');
+      }
+      let added = 0;
+      let failed = 0;
+      for (const login of logins) {
+        if (lockCount.current !== session) break;
+        try {
+          await vaultApi.createEntry(
+            { ...login, category: 'login', group: 'Imported' },
+            masterKey,
+          );
+          added += 1;
+        } catch {
+          failed += 1;
+        }
+        extendAutoLock();
+      }
+      // A locked vault must not get decrypted entries back.
+      const key = lockCount.current === session ? masterKey : undefined;
+      const entries = await vaultApi.listEntries(key);
+      setItems(await applyAndSyncLocalGroups(entries));
+      return { added, failed };
+    },
+    [masterKey, extendAutoLock],
   );
 
   const changeMasterKey = useCallback(
@@ -730,6 +822,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       createItem,
       updateItem,
       deleteItem,
+      getLockCount,
+      importLogins,
       toggleFavorite,
       assignGroup,
       renameGroup,
@@ -764,6 +858,8 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
       createItem,
       updateItem,
       deleteItem,
+      getLockCount,
+      importLogins,
       toggleFavorite,
       assignGroup,
       renameGroup,

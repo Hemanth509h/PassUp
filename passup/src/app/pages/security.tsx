@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, Pressable } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -10,6 +10,7 @@ import {
 
 import { useVault } from '../../context/VaultContext';
 import { colors, radii, spacing } from '../../theme';
+import { checkBreaches } from '../../utils/breach';
 import type { SecurityIssue } from '../types';
 
 export default function SecurityAudit() {
@@ -20,6 +21,47 @@ export default function SecurityAudit() {
   const weak = securityIssues.filter((i) => i.type === 'weak').length;
   const reused = securityIssues.filter((i) => i.type === 'reused').length;
   const missing = securityIssues.filter((i) => i.type === 'no_password').length;
+  const stale = securityIssues.filter((i) => i.type === 'old').length;
+
+  const [breaches, setBreaches] = useState<SecurityIssue[] | null>(null);
+  const [breachError, setBreachError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  // Results are about the passwords that were checked, so edits clear them.
+  useEffect(() => {
+    setBreaches(null);
+    setBreachError(null);
+  }, [items, isUnlocked]);
+
+  const runBreachCheck = async () => {
+    const logins = items.filter((i) => i.category === 'login' && i.password);
+    setChecking(true);
+    setBreachError(null);
+    try {
+      const counts = await checkBreaches(logins.map((i) => i.password!));
+      setBreaches(
+        logins.flatMap((item) => {
+          const count = counts.get(item.password!) ?? 0;
+          return count
+            ? [
+                {
+                  id: `${item.id}-breached`,
+                  entryId: item.id,
+                  title: item.title,
+                  type: 'breached' as const,
+                  severity: 'high' as const,
+                  message: `Seen ${count.toLocaleString()} times in data breaches. Change it.`,
+                },
+              ]
+            : [];
+        }),
+      );
+    } catch (error: any) {
+      setBreachError(error?.message || 'Could not check for breaches.');
+    } finally {
+      setChecking(false);
+    }
+  };
 
   if (!isUnlocked) {
     return (
@@ -66,6 +108,7 @@ export default function SecurityAudit() {
         <StatCard label="Weak" value={weak} tone="warn" />
         <StatCard label="Reused" value={reused} tone="danger" />
         <StatCard label="Missing" value={missing} tone="danger" />
+        <StatCard label="Old" value={stale} tone="warn" />
       </View>
 
       <Pressable style={styles.refreshBtn} onPress={() => refreshEntries()}>
@@ -74,6 +117,26 @@ export default function SecurityAudit() {
           {isLoading ? 'Scanning…' : 'Rescan Vault'}
         </Text>
       </Pressable>
+
+      <Pressable
+        style={styles.refreshBtn}
+        onPress={runBreachCheck}
+        disabled={checking}
+      >
+        <ShieldAlert size={14} color={colors.accent} />
+        <Text style={styles.refreshText}>
+          {checking ? 'Checking…' : 'Check for breached passwords'}
+        </Text>
+      </Pressable>
+      <Text style={styles.subtitle}>
+        {breachError ??
+          (breaches
+            ? breaches.length === 0
+              ? 'None of your login passwords appear in known breaches.'
+              : `${breaches.length} login password${breaches.length === 1 ? '' : 's'} found in known breaches.`
+            : 'Uses Have I Been Pwned. Only 5 characters of a scrambled copy (hash) of each password leave your phone.')}
+      </Text>
+      {breaches?.map((issue) => <IssueRow key={issue.id} issue={issue} />)}
 
       {securityIssues.length === 0 ? (
         <View style={styles.empty}>

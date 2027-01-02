@@ -53,3 +53,25 @@ export async function pickBackup(): Promise<unknown | null> {
     throw new Error('This file is not a PassUp backup.');
   }
 }
+
+/** Returns the text of a password CSV, or null when the user cancels. */
+export async function pickCsv(): Promise<string | null> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: '*/*',
+    copyToCacheDirectory: true,
+  });
+  if (result.canceled) return null;
+  const asset = result.assets[0];
+  if (Platform.OS === 'web') return asset.file!.text();
+  const copy = new File(asset.uri);
+  try {
+    return await copy.text();
+  } finally {
+    // The copy holds every password in plain text.
+    try {
+      copy.delete();
+    } catch {
+      // Already gone.
+    }
+  }
+}

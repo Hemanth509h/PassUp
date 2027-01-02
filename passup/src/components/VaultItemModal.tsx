@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -29,10 +29,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
+import { getRandomValues } from 'expo-crypto';
 
 import type { CreateVaultItemInput, ItemCategory, VaultItem } from '../app/types';
 import { colors, radii, spacing } from '../theme';
 import { formatGroupPath, parseGroupPath } from '../utils/groups';
+import {
+  DEFAULT_PASSWORD_OPTIONS,
+  PASSWORD_LENGTHS,
+  generatePassword,
+  type PasswordOptions,
+} from '../utils/password';
 
 export type VaultItemModalMode = 'view' | 'edit' | 'create';
 
@@ -93,37 +100,23 @@ function evaluateStrength(password: string): {
   return { label: 'Strong', color: colors.success, ratio: 1 };
 }
 
-function generateStrongPassword(length = 16): string {
-  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const lower = 'abcdefghijkmnopqrstuvwxyz';
-  const digits = '23456789';
-  const symbols = '!@#$%^&*-_=+?';
-  const all = upper + lower + digits + symbols;
-
-  const randomIndex = (max: number) => {
-    const cryptoObj = globalThis.crypto;
-    if (cryptoObj?.getRandomValues) {
-      const arr = new Uint32Array(1);
-      cryptoObj.getRandomValues(arr);
-      return arr[0] % max;
-    }
-    return Math.floor(Math.random() * max);
-  };
-
-  const chars = [
-    upper[randomIndex(upper.length)],
-    lower[randomIndex(lower.length)],
-    digits[randomIndex(digits.length)],
-    symbols[randomIndex(symbols.length)],
-  ];
-  while (chars.length < length) {
-    chars.push(all[randomIndex(all.length)]);
-  }
-  for (let i = chars.length - 1; i > 0; i -= 1) {
-    const j = randomIndex(i + 1);
-    [chars[i], chars[j]] = [chars[j], chars[i]];
-  }
-  return chars.join('');
+function GeneratorChip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      style={[styles.generatorChip, active && styles.generatorChipActive]}
+      onPress={onPress}
+    >
+      <Text style={styles.generateBtnText}>{label}</Text>
+    </Pressable>
+  );
 }
 
 function renderCategoryIcon(category: ItemCategory) {
@@ -170,6 +163,9 @@ export function VaultItemModal({
   const [activeMode, setActiveMode] = useState<VaultItemModalMode>(mode);
   const [showSecrets, setShowSecrets] = useState(false);
   const [showEditSecret, setShowEditSecret] = useState(false);
+  const [passwordOptions, setPasswordOptions] = useState<PasswordOptions>(
+    DEFAULT_PASSWORD_OPTIONS,
+  );
   const [groupDropdownOpen, setGroupDropdownOpen] = useState(false);
   const [creatingCustomGroup, setCreatingCustomGroup] = useState(false);
   const [subGroupDropdownOpen, setSubGroupDropdownOpen] = useState(false);
@@ -188,6 +184,7 @@ export function VaultItemModal({
     setSubGroupDropdownOpen(false);
     setCreatingCustomSubGroup(false);
     setCopiedKey(null);
+    generated.current = '';
     if (initialItem) {
       const parsed = parseGroupPath(initialItem.group);
       setForm({
@@ -222,6 +219,25 @@ export function VaultItemModal({
     value: (typeof emptyForm)[K],
   ) => {
     setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  // The password last generated while this form was open.
+  const generated = useRef('');
+
+  const generate = (options: PasswordOptions) => {
+    setPasswordOptions(options);
+    generated.current = generatePassword(options, getRandomValues);
+    update('password', generated.current);
+    setShowEditSecret(true);
+  };
+
+  /** A chip must never replace a saved or typed password. */
+  const changeOptions = (options: PasswordOptions) => {
+    if (!form.password || form.password === generated.current) {
+      generate(options);
+    } else {
+      setPasswordOptions(options);
+    }
   };
 
   const handleCopy = async (text: string, label: string, key: string) => {
@@ -868,10 +884,7 @@ export function VaultItemModal({
                       {form.category === 'login' ? (
                         <Pressable
                           style={styles.generateBtn}
-                          onPress={() => {
-                            update('password', generateStrongPassword(16));
-                            setShowEditSecret(true);
-                          }}
+                          onPress={() => generate(passwordOptions)}
                         >
                           <RefreshCw size={11} color={colors.accent} />
                           <Text style={styles.generateBtnText}>Generate</Text>
@@ -904,6 +917,41 @@ export function VaultItemModal({
                         )}
                       </Pressable>
                     </View>
+
+                    {form.category === 'login' ? (
+                      <View style={styles.generatorRow}>
+                        {PASSWORD_LENGTHS.map((length) => (
+                          <GeneratorChip
+                            key={length}
+                            label={String(length)}
+                            active={passwordOptions.length === length}
+                            onPress={() =>
+                              changeOptions({ ...passwordOptions, length })
+                            }
+                          />
+                        ))}
+                        <GeneratorChip
+                          label="123"
+                          active={passwordOptions.digits}
+                          onPress={() =>
+                            changeOptions({
+                              ...passwordOptions,
+                              digits: !passwordOptions.digits,
+                            })
+                          }
+                        />
+                        <GeneratorChip
+                          label="#$&"
+                          active={passwordOptions.symbols}
+                          onPress={() =>
+                            changeOptions({
+                              ...passwordOptions,
+                              symbols: !passwordOptions.symbols,
+                            })
+                          }
+                        />
+                      </View>
+                    ) : null}
 
                     {form.category === 'login' && form.password.length > 0 ? (
                       <View style={styles.strengthMeterWrap}>
@@ -1417,6 +1465,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  generatorRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+  },
+  generatorChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  generatorChipActive: {
+    borderColor: colors.accent,
+    backgroundColor: colors.primarySoft,
   },
   generateBtn: {
     flexDirection: 'row',

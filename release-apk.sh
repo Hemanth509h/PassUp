@@ -62,7 +62,8 @@ fi
 
 echo "==> Building $APK_NAME $VERSION"
 cd "$APP"
-[ -d node_modules ] || install_packages
+# Every time: an old node_modules lacks packages added since the last build.
+install_packages
 export CI=1 EXPO_NO_TELEMETRY=1 NODE_ENV=production
 npx expo prebuild --platform android --no-install
 # Real phones are ARM; leaving out x86 halves the size and build time.
